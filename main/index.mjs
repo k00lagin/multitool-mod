@@ -9,6 +9,7 @@ import { createTelemetryControlPlugin } from "./plugins/telemetry-control.mjs";
 import { createUpdateControlPlugin } from "./plugins/update-control.mjs";
 import { createWindowIconPlugin } from "./plugins/window-icon.mjs";
 import { createDevtoolsControlPlugin } from "./plugins/devtools-control.mjs";
+import { createThemeSwitcherPlugin } from "./plugins/theme-switcher.mjs";
 import { createSettingsTabPlugin } from "./plugins/settings-tab.mjs";
 
 let initialized = false;
@@ -46,6 +47,7 @@ export async function bootstrap(env) {
   plugins.register(createUpdateControlPlugin());
   plugins.register(createWindowIconPlugin());
   plugins.register(createDevtoolsControlPlugin());
+  plugins.register(createThemeSwitcherPlugin());
   plugins.register(createSettingsTabPlugin());
   await plugins.initAll();
 

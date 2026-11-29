@@ -770,3 +770,12 @@
   color: #ef4444;
 }
 
+.mtm-theme-select {
+  min-width: 170px;
+}
+
+/* Ensure non-default bundled themes also color the desktop titlebar/sidebar strip */
+:root[data-theme]:not([data-theme="gigatool"]) [data-component="app-layout"][data-window-strip] {
+  --sidebar-material: var(--deslop-surface);
+}
+

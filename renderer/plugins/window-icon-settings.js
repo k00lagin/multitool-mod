@@ -322,6 +322,97 @@ export function createWindowIconSettingsSection() {
       card.setAttribute("data-variant", "outline");
       section.appendChild(card);
 
+      // Theme selector row (bundled themes unlocked by theme-switcher main plugin)
+      const themeRow = document.createElement("div");
+      themeRow.className = "mtm-row";
+      themeRow.setAttribute("data-slot", "field");
+      themeRow.setAttribute("data-orientation", "horizontal");
+
+      const themeMain = document.createElement("div");
+      themeMain.className = "mtm-row-main";
+      themeMain.setAttribute("data-slot", "field-content");
+
+      const themeTitle = document.createElement("div");
+      themeTitle.className = "mtm-row-title";
+      themeTitle.setAttribute("data-slot", "field-title");
+      const themeTitleSpan = document.createElement("span");
+      themeTitleSpan.textContent = t("Тема", "Theme");
+      themeTitle.appendChild(themeTitleSpan);
+      themeMain.appendChild(themeTitle);
+
+      const themeActions = document.createElement("div");
+      themeActions.className = "mtm-row-actions";
+      themeActions.setAttribute("data-slot", "field-actions");
+
+      const themeSelect = document.createElement("select");
+      themeSelect.className = "mtm-select mtm-theme-select";
+      themeSelect.setAttribute("aria-label", t("Тема", "Theme"));
+
+      function populateThemes() {
+        const themeApi = window.__multitoolModTheme;
+        const currentId =
+          themeApi?.themeId?.() ||
+          document.documentElement.dataset.theme ||
+          "gigatool";
+
+        themeSelect.textContent = "";
+
+        if (!themeApi?.ids) {
+          const opt = document.createElement("option");
+          opt.value = currentId;
+          opt.textContent = currentId === "gigatool" ? "MultiTool" : currentId;
+          themeSelect.appendChild(opt);
+          themeSelect.value = currentId;
+          themeSelect.disabled = true;
+          return;
+        }
+
+        const allIds = [...themeApi.ids()];
+        allIds.sort((a, b) => {
+          if (a === "gigatool") return -1;
+          if (b === "gigatool") return 1;
+          const na = themeApi.name?.(a) || a;
+          const nb = themeApi.name?.(b) || b;
+          return na.localeCompare(nb);
+        });
+
+        for (const id of allIds) {
+          const opt = document.createElement("option");
+          opt.value = id;
+          opt.textContent = themeApi.name?.(id) || id;
+          themeSelect.appendChild(opt);
+        }
+        themeSelect.disabled = false;
+        themeSelect.value = allIds.includes(currentId) ? currentId : "gigatool";
+      }
+
+      themeSelect.addEventListener("change", () => {
+        const themeApi = window.__multitoolModTheme;
+        if (themeApi?.setTheme) {
+          themeApi.setTheme(themeSelect.value);
+        }
+      });
+
+      const themeAttrObserver = new MutationObserver(() => {
+        const activeId =
+          window.__multitoolModTheme?.themeId?.() ||
+          document.documentElement.dataset.theme;
+        if (activeId && themeSelect.value !== activeId) {
+          themeSelect.value = activeId;
+        }
+      });
+      themeAttrObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"]
+      });
+
+      populateThemes();
+
+      themeActions.appendChild(themeSelect);
+      themeRow.appendChild(themeMain);
+      themeRow.appendChild(themeActions);
+      card.appendChild(themeRow);
+
       // Single compact row: label + variant switcher + switch + 3-dots menu
       const row = document.createElement("div");
       row.className = "mtm-row mtm-icon-row";
@@ -670,6 +761,7 @@ export function createWindowIconSettingsSection() {
       }
 
       return () => {
+        themeAttrObserver.disconnect();
         closeMenu();
         menuEl.remove();
         for (const fn of unsubs) fn();
