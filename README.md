@@ -1,5 +1,8 @@
 # MultiToolMod
 
+<img width="2239" height="1327" alt="image" src="https://github.com/user-attachments/assets/c1eb783a-0773-451d-85c8-5a47db8cb292" />
+
+
 Модульный zero-touch мод-загрузчик для **MultiTool** (`@gigatool/desktop`), вдохновлённый архитектурой Vencord и Spicetify.
 Оригинальный `app/resources/app.asar` остаётся **полностью нетронутым** — внедрение происходит через 2-файловый загрузчик в `app/resources/app/`.
 
