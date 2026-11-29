@@ -903,3 +903,41 @@ html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn] > span.truncate {
   display: none !important;
 }
 
+/* Header wordmark mode: sidebar toggle replaces icon tile + stylized SVG wordmark replaces plain text */
+html[data-mtm-header-wordmark="true"] [data-mtm-brand-block="true"] {
+  z-index: 46;
+  gap: 8px !important;
+  padding-left: 2px !important;
+  pointer-events: none;
+}
+
+html[data-mtm-header-wordmark="true"] [data-mtm-brand-icon="true"],
+html[data-mtm-header-wordmark="true"] [data-mtm-brand-text="true"] {
+  display: none !important;
+}
+
+html[data-mtm-header-wordmark="true"] [data-mtm-moved-sidebar-toggle="true"] {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+html[data-mtm-header-wordmark="true"] .mtm-wordmark {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  color: var(--text-strong, var(--deslop-primary));
+  pointer-events: none;
+  user-select: none;
+}
+
+html[data-mtm-header-wordmark="true"] .mtm-wordmark-svg {
+  display: block;
+  height: 9px;
+  width: auto;
+}
+
+html[data-mtm-header-wordmark="true"] [data-component="window-strip"] [data-component="window-controls"] {
+  min-width: 268px;
+}
+

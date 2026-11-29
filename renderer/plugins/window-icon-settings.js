@@ -72,7 +72,11 @@ function serializeSvgChildren(svgEl) {
 }
 
 export function extractTitlebarSvgSpec() {
-  const svgEl = document.querySelector('[data-component="window-strip"] svg');
+  const svgEl =
+    document.querySelector('[data-component="window-strip"] [data-mtm-brand-icon="true"] svg') ||
+    [...document.querySelectorAll('[data-component="window-strip"] svg')].find(
+      (el) => !el.classList.contains("mtm-wordmark-svg") && !el.closest("button")
+    );
   let viewBox = FALLBACK_VIEWBOX;
   let vbWidth = FALLBACK_VB_WIDTH;
   let vbHeight = FALLBACK_VB_HEIGHT;
@@ -292,7 +296,8 @@ export function createWindowIconSettingsSection() {
           variant: "dark"
         },
         appearance: {
-          miniToolbars: true
+          miniToolbars: true,
+          headerWordmark: true
         }
       };
 
@@ -653,6 +658,41 @@ export function createWindowIconSettingsSection() {
       miniRow.appendChild(miniActions);
       card.appendChild(miniRow);
 
+      // Header wordmark toggle row (enabled by default)
+      const wordmarkRow = document.createElement("div");
+      wordmarkRow.className = "mtm-row";
+      wordmarkRow.setAttribute("data-slot", "field");
+      wordmarkRow.setAttribute("data-orientation", "horizontal");
+
+      const wordmarkMain = document.createElement("div");
+      wordmarkMain.className = "mtm-row-main";
+      wordmarkMain.setAttribute("data-slot", "field-content");
+
+      const wordmarkTitle = document.createElement("div");
+      wordmarkTitle.className = "mtm-row-title";
+      wordmarkTitle.setAttribute("data-slot", "field-title");
+      const wordmarkTitleSpan = document.createElement("span");
+      wordmarkTitleSpan.textContent = t("Текстовый логотип в шапке", "Header wordmark");
+      wordmarkTitle.appendChild(wordmarkTitleSpan);
+      wordmarkMain.appendChild(wordmarkTitle);
+
+      const wordmarkActions = document.createElement("div");
+      wordmarkActions.className = "mtm-row-actions";
+      wordmarkActions.setAttribute("data-slot", "field-actions");
+
+      const wordmarkSwitch = createSwitchButton({
+        checked: true,
+        ariaLabel: t("Текстовый логотип в шапке", "Header wordmark"),
+        onToggle: (nextEnabled) => {
+          void handleAppearanceToggle("headerWordmark", nextEnabled);
+        }
+      });
+
+      wordmarkActions.appendChild(wordmarkSwitch.el);
+      wordmarkRow.appendChild(wordmarkMain);
+      wordmarkRow.appendChild(wordmarkActions);
+      card.appendChild(wordmarkRow);
+
       section.appendChild(menuEl);
       parent.appendChild(section);
 
@@ -675,6 +715,7 @@ export function createWindowIconSettingsSection() {
         masterSwitch.el.disabled = busy;
         regenItem.disabled = busy;
         miniSwitch.setChecked(config.appearance?.miniToolbars !== false);
+        wordmarkSwitch.setChecked(config.appearance?.headerWordmark !== false);
 
         segment.classList.toggle("mtm-master-off", !enabled);
 
@@ -697,10 +738,14 @@ export function createWindowIconSettingsSection() {
         }
       }
 
-      async function handleMiniToolbarsToggle(nextEnabled) {
+      async function handleAppearanceToggle(key, nextEnabled) {
         if (!api?.setConfig) return;
-        config = await api.setConfig({ appearance: { miniToolbars: nextEnabled } });
+        config = await api.setConfig({ appearance: { [key]: nextEnabled } });
         render();
+      }
+
+      async function handleMiniToolbarsToggle(nextEnabled) {
+        await handleAppearanceToggle("miniToolbars", nextEnabled);
       }
 
       async function ensureVariantGenerated(variantKey, { force = false } = {}) {

@@ -41,7 +41,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   },
   appearance: {
     // Compact icon-only sidebar footer (Settings + Limits) and Theme toggle in window titlebar
-    miniToolbars: true
+    miniToolbars: true,
+    // Replace titlebar text with stylized SVG wordmark and move sidebar toggle into icon logo spot
+    headerWordmark: true
   }
 });
 
@@ -87,6 +89,9 @@ function normalizeConfig(raw) {
   const a = raw.appearance && typeof raw.appearance === "object" ? raw.appearance : {};
   if (typeof a.miniToolbars === "boolean") {
     base.appearance.miniToolbars = a.miniToolbars;
+  }
+  if (typeof a.headerWordmark === "boolean") {
+    base.appearance.headerWordmark = a.headerWordmark;
   }
   return base;
 }
