@@ -137,6 +137,10 @@ function renderChangelogInto(container, state, lang) {
 export function createUpdateSettingsSection() {
   return {
     id: "update-settings",
+    title: {
+      ru: "Обновления",
+      en: "Updates"
+    },
 
     mount(parent, { lang }) {
       const api = window.multitoolMod;

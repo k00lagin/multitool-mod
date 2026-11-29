@@ -88,6 +88,10 @@ function createSwitchButton({ checked, ariaLabel, onToggle }) {
 export function createTelemetrySettingsSection() {
   return {
     id: "telemetry-settings",
+    title: {
+      ru: "Приватность и телеметрия",
+      en: "Privacy & Telemetry"
+    },
 
     mount(parent, { lang }) {
       const api = window.multitoolMod;

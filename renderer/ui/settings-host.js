@@ -7,13 +7,42 @@
  */
 
 const registeredSections = [];
+let lastActiveTabId = null;
+let activeController = null;
 
 export function registerSettingsSection(section) {
   registeredSections.push(section);
 }
 
+export function selectSettingsTab(tabId) {
+  if (!tabId) return false;
+  lastActiveTabId = tabId;
+  if (activeController) {
+    return activeController.selectTab(tabId);
+  }
+  return false;
+}
+
 function getLang() {
   return document.documentElement.lang === "en" ? "en" : "ru";
+}
+
+function resolveSectionTitle(section, lang, panel) {
+  if (typeof section.title === "string" && section.title.trim()) {
+    return section.title.trim();
+  }
+  if (section.title && typeof section.title === "object") {
+    const localized = section.title[lang] || section.title.ru || section.title.en;
+    if (typeof localized === "string" && localized.trim()) {
+      return localized.trim();
+    }
+  }
+  const headingText = panel?.querySelector?.(".mtm-section-heading, h3")?.textContent?.trim();
+  return headingText || section.id;
+}
+
+function sanitizeDomId(id) {
+  return String(id || "section").replace(/[^a-zA-Z0-9_-]+/g, "-");
 }
 
 function renderModSettings(container) {
@@ -32,9 +61,15 @@ function renderModSettings(container) {
         <h2 class="mtm-title">${lang === "en" ? "Mod" : "Мод"}</h2>
         <span class="mtm-badge" data-mtm-version>MultiToolMod</span>
       </div>
+      <nav
+        class="mtm-tabs no-scrollbar"
+        role="tablist"
+        aria-label="${lang === "en" ? "Mod settings sections" : "Разделы настроек мода"}"
+      ></nav>
     </div>
   `;
 
+  const tabStrip = header.querySelector(".mtm-tabs");
   const content = document.createElement("div");
   content.className = "mtm-content";
 
@@ -45,28 +80,148 @@ function renderModSettings(container) {
     header.classList.toggle("mtm-separated", root.scrollTop > 0);
   });
 
+  // Match SettingsDocs horizontal wheel scrolling when tabs overflow
+  tabStrip.addEventListener(
+    "wheel",
+    (event) => {
+      if (event.deltaX !== 0 || tabStrip.scrollWidth <= tabStrip.clientWidth) return;
+      event.preventDefault();
+      tabStrip.scrollLeft += event.deltaY;
+    },
+    { passive: false }
+  );
+
   container.textContent = "";
   container.appendChild(root);
 
   const cleanups = [];
+  const allSections = [
+    ...registeredSections,
+    createModStatusSectionDescriptor(header)
+  ];
 
-  for (const section of registeredSections) {
+  const tabs = [];
+  const tabById = new Map();
+
+  for (const section of allSections) {
+    const safeId = sanitizeDomId(section.id);
+    const panel = document.createElement("div");
+    panel.className = "mtm-tabpanel";
+    panel.setAttribute("role", "tabpanel");
+    panel.id = `mtm-panel-${safeId}`;
+    panel.setAttribute("aria-labelledby", `mtm-tab-${safeId}`);
+    panel.setAttribute("data-mtm-tab-panel", section.id);
+    panel.hidden = true;
+
     try {
-      const cleanup = section.mount(content, { lang });
+      const cleanup = section.mount(panel, { lang });
       if (typeof cleanup === "function") cleanups.push(cleanup);
     } catch (err) {
       console.error(`[MultiToolMod] Failed to mount settings section "${section.id}":`, err);
+      continue;
+    }
+
+    const label = resolveSectionTitle(section, lang, panel);
+    const tabBtn = document.createElement("button");
+    tabBtn.type = "button";
+    tabBtn.className = "mtm-tab shrink-0";
+    tabBtn.id = `mtm-tab-${safeId}`;
+    tabBtn.setAttribute("role", "tab");
+    tabBtn.setAttribute("data-component", "button");
+    tabBtn.setAttribute("data-variant", "ghost");
+    tabBtn.setAttribute("data-size", "sm");
+    tabBtn.setAttribute("data-mtm-tab-id", section.id);
+    tabBtn.setAttribute("aria-controls", panel.id);
+    tabBtn.setAttribute("aria-selected", "false");
+    tabBtn.tabIndex = -1;
+    tabBtn.textContent = label;
+
+    tabBtn.addEventListener("click", () => {
+      selectTab(section.id);
+    });
+
+    tabStrip.appendChild(tabBtn);
+    content.appendChild(panel);
+
+    const entry = { id: section.id, button: tabBtn, panel };
+    tabs.push(entry);
+    tabById.set(section.id, entry);
+  }
+
+  function scrollChipIntoView(chip) {
+    if (!tabStrip || !chip) return;
+    const pad = parseFloat(getComputedStyle(tabStrip).paddingLeft) || 0;
+    const left = chip.offsetLeft - pad;
+    const right = chip.offsetLeft + chip.offsetWidth + pad;
+    if (left < tabStrip.scrollLeft) {
+      tabStrip.scrollTo({ left });
+    } else if (right > tabStrip.scrollLeft + tabStrip.clientWidth) {
+      tabStrip.scrollTo({ left: right - tabStrip.clientWidth });
     }
   }
 
-  // Append Mod Status / Plugins section at bottom
-  const statusSection = createModStatusSection(lang, header);
-  content.appendChild(statusSection);
+  function selectTab(id, { focus = false } = {}) {
+    const target = tabById.get(id);
+    if (!target) return false;
+
+    lastActiveTabId = id;
+
+    for (const entry of tabs) {
+      const isSelected = entry.id === id;
+      entry.panel.hidden = !isSelected;
+      entry.button.setAttribute("aria-selected", isSelected ? "true" : "false");
+      entry.button.tabIndex = isSelected ? 0 : -1;
+      if (isSelected) {
+        entry.button.setAttribute("data-active", "true");
+      } else {
+        entry.button.removeAttribute("data-active");
+      }
+    }
+
+    root.scrollTop = 0;
+    header.classList.remove("mtm-separated");
+    scrollChipIntoView(target.button);
+    if (focus) {
+      target.button.focus();
+    }
+    return true;
+  }
+
+  // Standard ARIA tablist keyboard navigation
+  tabStrip.addEventListener("keydown", (event) => {
+    if (tabs.length < 2) return;
+    const currentIdx = tabs.findIndex((entry) => entry.button === document.activeElement);
+    if (currentIdx === -1) return;
+
+    let nextIdx = -1;
+    if (event.key === "ArrowRight") nextIdx = (currentIdx + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") nextIdx = 0;
+    else if (event.key === "End") nextIdx = tabs.length - 1;
+
+    if (nextIdx !== -1) {
+      event.preventDefault();
+      event.stopPropagation();
+      selectTab(tabs[nextIdx].id, { focus: true });
+    }
+  });
+
+  const controller = { selectTab };
+  activeController = controller;
+
+  const initialTabId =
+    lastActiveTabId && tabById.has(lastActiveTabId) ? lastActiveTabId : tabs[0]?.id;
+  if (initialTabId) {
+    selectTab(initialTabId);
+  }
 
   // Clean up subscriptions when dialog closes and container is removed
   const observer = new MutationObserver(() => {
     if (!container.isConnected) {
       observer.disconnect();
+      if (activeController === controller) {
+        activeController = null;
+      }
       for (const fn of cleanups) {
         try {
           fn();
@@ -77,6 +232,20 @@ function renderModSettings(container) {
     }
   });
   observer.observe(document.body, { childList: true, subtree: true });
+}
+
+function createModStatusSectionDescriptor(header) {
+  return {
+    id: "mod-status",
+    title: {
+      ru: "Плагины и статус",
+      en: "Plugins & Status"
+    },
+    mount(parent, { lang }) {
+      const statusSection = createModStatusSection(lang, header);
+      parent.appendChild(statusSection);
+    }
+  };
 }
 
 function createModStatusSection(lang, header) {

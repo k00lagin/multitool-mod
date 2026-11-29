@@ -10,11 +10,18 @@ function getLang() {
   return document.documentElement.lang === "en" ? "en" : "ru";
 }
 
-function openModSettingsTab() {
+function openModSettingsTab(sectionId) {
+  if (sectionId) {
+    window.multitoolModUI?.selectSettingsTab?.(sectionId);
+  }
+
   const selectModTab = () => {
     const trigger = document.querySelector(".settings-dialog [data-mod-tab-trigger]");
     if (trigger) {
       trigger.click();
+      if (sectionId) {
+        window.multitoolModUI?.selectSettingsTab?.(sectionId);
+      }
       return true;
     }
     return false;
@@ -204,7 +211,7 @@ export function initUpdateToast() {
     openBtn.addEventListener("click", () => {
       dismissedVersion = latestVer;
       removeToast();
-      openModSettingsTab();
+      openModSettingsTab("update-settings");
     });
 
     const ignoreBtn = document.createElement("button");
