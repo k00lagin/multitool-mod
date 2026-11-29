@@ -34,6 +34,10 @@ export const DEFAULT_CONFIG = Object.freeze({
     enabled: false,
     // Style preset matching MultiTool's titlebar in dark or light theme ("dark" | "light")
     variant: "dark"
+  },
+  devtools: {
+    // Toggle Electron DevTools via Ctrl+Shift+I
+    ctrlShiftI: false
   }
 });
 
@@ -72,6 +76,9 @@ function normalizeConfig(raw) {
   if (w.variant === "dark" || w.variant === "light") {
     base.windowIcon.variant = w.variant;
   }
+
+  const d = raw.devtools && typeof raw.devtools === "object" ? raw.devtools : {};
+  base.devtools.ctrlShiftI = d.ctrlShiftI === true;
   return base;
 }
 
@@ -141,6 +148,10 @@ export function createConfigStore() {
       windowIcon: {
         ...state.windowIcon,
         ...(patch?.windowIcon && typeof patch.windowIcon === "object" ? patch.windowIcon : {})
+      },
+      devtools: {
+        ...state.devtools,
+        ...(patch?.devtools && typeof patch.devtools === "object" ? patch.devtools : {})
       }
     });
     state = next;

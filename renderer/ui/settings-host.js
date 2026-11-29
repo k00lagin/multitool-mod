@@ -102,50 +102,71 @@ function renderModSettings(container) {
 
   const tabs = [];
   const tabById = new Map();
+  const sectionToTabId = new Map();
 
   for (const section of allSections) {
-    const safeId = sanitizeDomId(section.id);
-    const panel = document.createElement("div");
-    panel.className = "mtm-tabpanel";
-    panel.setAttribute("role", "tabpanel");
-    panel.id = `mtm-panel-${safeId}`;
-    panel.setAttribute("aria-labelledby", `mtm-tab-${safeId}`);
-    panel.setAttribute("data-mtm-tab-panel", section.id);
-    panel.hidden = true;
+    const tabId = section.tabId || section.id;
+    let entry = tabById.get(tabId);
+
+    if (!entry) {
+      const safeId = sanitizeDomId(tabId);
+      const panel = document.createElement("div");
+      panel.className = "mtm-tabpanel";
+      panel.setAttribute("role", "tabpanel");
+      panel.id = `mtm-panel-${safeId}`;
+      panel.setAttribute("aria-labelledby", `mtm-tab-${safeId}`);
+      panel.setAttribute("data-mtm-tab-panel", tabId);
+      panel.hidden = true;
+
+      const tabBtn = document.createElement("button");
+      tabBtn.type = "button";
+      tabBtn.className = "mtm-tab shrink-0";
+      tabBtn.id = `mtm-tab-${safeId}`;
+      tabBtn.setAttribute("role", "tab");
+      tabBtn.setAttribute("data-component", "button");
+      tabBtn.setAttribute("data-variant", "ghost");
+      tabBtn.setAttribute("data-size", "sm");
+      tabBtn.setAttribute("data-mtm-tab-id", tabId);
+      tabBtn.setAttribute("aria-controls", panel.id);
+      tabBtn.setAttribute("aria-selected", "false");
+      tabBtn.tabIndex = -1;
+
+      tabBtn.addEventListener("click", () => {
+        selectTab(tabId);
+      });
+
+      entry = { id: tabId, button: tabBtn, panel, mountedCount: 0, labelSet: false };
+      tabs.push(entry);
+      tabById.set(tabId, entry);
+      tabStrip.appendChild(tabBtn);
+      content.appendChild(panel);
+    }
 
     try {
-      const cleanup = section.mount(panel, { lang });
+      const cleanup = section.mount(entry.panel, { lang });
       if (typeof cleanup === "function") cleanups.push(cleanup);
+      entry.mountedCount += 1;
+      sectionToTabId.set(section.id, tabId);
     } catch (err) {
       console.error(`[MultiToolMod] Failed to mount settings section "${section.id}":`, err);
       continue;
     }
 
-    const label = resolveSectionTitle(section, lang, panel);
-    const tabBtn = document.createElement("button");
-    tabBtn.type = "button";
-    tabBtn.className = "mtm-tab shrink-0";
-    tabBtn.id = `mtm-tab-${safeId}`;
-    tabBtn.setAttribute("role", "tab");
-    tabBtn.setAttribute("data-component", "button");
-    tabBtn.setAttribute("data-variant", "ghost");
-    tabBtn.setAttribute("data-size", "sm");
-    tabBtn.setAttribute("data-mtm-tab-id", section.id);
-    tabBtn.setAttribute("aria-controls", panel.id);
-    tabBtn.setAttribute("aria-selected", "false");
-    tabBtn.tabIndex = -1;
-    tabBtn.textContent = label;
+    if (!entry.labelSet) {
+      const titleSource = section.tabTitle ? { id: tabId, title: section.tabTitle } : section;
+      entry.button.textContent = resolveSectionTitle(titleSource, lang, entry.panel);
+      entry.labelSet = true;
+    }
+  }
 
-    tabBtn.addEventListener("click", () => {
-      selectTab(section.id);
-    });
-
-    tabStrip.appendChild(tabBtn);
-    content.appendChild(panel);
-
-    const entry = { id: section.id, button: tabBtn, panel };
-    tabs.push(entry);
-    tabById.set(section.id, entry);
+  // Remove any empty tab if all its sections failed to mount
+  for (let i = tabs.length - 1; i >= 0; i--) {
+    if (tabs[i].mountedCount === 0) {
+      tabs[i].button.remove();
+      tabs[i].panel.remove();
+      tabById.delete(tabs[i].id);
+      tabs.splice(i, 1);
+    }
   }
 
   function scrollChipIntoView(chip) {
@@ -160,14 +181,22 @@ function renderModSettings(container) {
     }
   }
 
+  function resolveTabId(id) {
+    if (tabById.has(id)) return id;
+    const mapped = sectionToTabId.get(id);
+    if (mapped && tabById.has(mapped)) return mapped;
+    return null;
+  }
+
   function selectTab(id, { focus = false } = {}) {
-    const target = tabById.get(id);
+    const resolvedId = resolveTabId(id);
+    const target = resolvedId ? tabById.get(resolvedId) : null;
     if (!target) return false;
 
-    lastActiveTabId = id;
+    lastActiveTabId = resolvedId;
 
     for (const entry of tabs) {
-      const isSelected = entry.id === id;
+      const isSelected = entry.id === resolvedId;
       entry.panel.hidden = !isSelected;
       entry.button.setAttribute("aria-selected", isSelected ? "true" : "false");
       entry.button.tabIndex = isSelected ? 0 : -1;
@@ -209,8 +238,7 @@ function renderModSettings(container) {
   const controller = { selectTab };
   activeController = controller;
 
-  const initialTabId =
-    lastActiveTabId && tabById.has(lastActiveTabId) ? lastActiveTabId : tabs[0]?.id;
+  const initialTabId = (lastActiveTabId && resolveTabId(lastActiveTabId)) || tabs[0]?.id;
   if (initialTabId) {
     selectTab(initialTabId);
   }
@@ -237,6 +265,11 @@ function renderModSettings(container) {
 function createModStatusSectionDescriptor(header) {
   return {
     id: "mod-status",
+    tabId: "mod",
+    tabTitle: {
+      ru: "Мод",
+      en: "Mod"
+    },
     title: {
       ru: "Плагины и статус",
       en: "Plugins & Status"

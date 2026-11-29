@@ -137,6 +137,11 @@ function renderChangelogInto(container, state, lang) {
 export function createUpdateSettingsSection() {
   return {
     id: "update-settings",
+    tabId: "mod",
+    tabTitle: {
+      ru: "Мод",
+      en: "Mod"
+    },
     title: {
       ru: "Обновления",
       en: "Updates"
