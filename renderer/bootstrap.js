@@ -4,6 +4,7 @@ import { createWindowIconSettingsSection, initWindowIconSync } from "./plugins/w
 import { createDevtoolsSettingsSection } from "./plugins/devtools-settings.js";
 import { createUpdateSettingsSection } from "./plugins/update-settings.js";
 import { initUpdateToast } from "./plugins/update-toast.js";
+import { initMiniToolbars } from "./plugins/mini-toolbars.js";
 
 function bootstrapRenderer() {
   if (window.__multitoolModRendererBooted) return;
@@ -22,6 +23,7 @@ function bootstrapRenderer() {
   initSettingsHost();
   initUpdateToast();
   initWindowIconSync();
+  initMiniToolbars();
 
   console.log("[MultiToolMod] Renderer initialized");
 }

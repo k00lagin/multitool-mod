@@ -290,6 +290,9 @@ export function createWindowIconSettingsSection() {
         windowIcon: {
           enabled: false,
           variant: "dark"
+        },
+        appearance: {
+          miniToolbars: true
         }
       };
 
@@ -614,6 +617,42 @@ export function createWindowIconSettingsSection() {
       row.appendChild(rowMain);
       row.appendChild(rowActions);
       card.appendChild(row);
+
+      // Mini-toolbars toggle row (enabled by default)
+      const miniRow = document.createElement("div");
+      miniRow.className = "mtm-row";
+      miniRow.setAttribute("data-slot", "field");
+      miniRow.setAttribute("data-orientation", "horizontal");
+
+      const miniMain = document.createElement("div");
+      miniMain.className = "mtm-row-main";
+      miniMain.setAttribute("data-slot", "field-content");
+
+      const miniTitle = document.createElement("div");
+      miniTitle.className = "mtm-row-title";
+      miniTitle.setAttribute("data-slot", "field-title");
+      const miniTitleSpan = document.createElement("span");
+      miniTitleSpan.textContent = t("Мини-тулбары", "Mini toolbars");
+      miniTitle.appendChild(miniTitleSpan);
+      miniMain.appendChild(miniTitle);
+
+      const miniActions = document.createElement("div");
+      miniActions.className = "mtm-row-actions";
+      miniActions.setAttribute("data-slot", "field-actions");
+
+      const miniSwitch = createSwitchButton({
+        checked: true,
+        ariaLabel: t("Мини-тулбары", "Mini toolbars"),
+        onToggle: (nextEnabled) => {
+          void handleMiniToolbarsToggle(nextEnabled);
+        }
+      });
+
+      miniActions.appendChild(miniSwitch.el);
+      miniRow.appendChild(miniMain);
+      miniRow.appendChild(miniActions);
+      card.appendChild(miniRow);
+
       section.appendChild(menuEl);
       parent.appendChild(section);
 
@@ -635,6 +674,7 @@ export function createWindowIconSettingsSection() {
         masterSwitch.setChecked(enabled);
         masterSwitch.el.disabled = busy;
         regenItem.disabled = busy;
+        miniSwitch.setChecked(config.appearance?.miniToolbars !== false);
 
         segment.classList.toggle("mtm-master-off", !enabled);
 
@@ -655,6 +695,12 @@ export function createWindowIconSettingsSection() {
           errorDesc.hidden = true;
           errorDesc.textContent = "";
         }
+      }
+
+      async function handleMiniToolbarsToggle(nextEnabled) {
+        if (!api?.setConfig) return;
+        config = await api.setConfig({ appearance: { miniToolbars: nextEnabled } });
+        render();
       }
 
       async function ensureVariantGenerated(variantKey, { force = false } = {}) {

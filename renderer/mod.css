@@ -779,3 +779,127 @@
   --sidebar-material: var(--deslop-surface);
 }
 
+/* Mini-toolbars mode: compact icon row in sidebar footer + theme button in window titlebar */
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-footer="true"] {
+  flex-direction: row !important;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px !important;
+  padding: 6px 8px !important;
+}
+
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-footer="true"] > [data-slot="fluid-hover-highlight"] {
+  display: none !important;
+}
+
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-footer="true"] > :not([data-mtm-mini-settings-wrap="true"]):not([data-mtm-mini-btn]):not([data-slot="fluid-hover-highlight"]) {
+  flex: 1 0 100%;
+  order: 0;
+}
+
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-settings-wrap="true"] {
+  display: contents !important;
+}
+
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn] {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  justify-content: center !important;
+  align-items: center !important;
+  border-radius: 10px !important;
+  color: var(--deslop-primary-60, var(--muted-foreground)) !important;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn]:hover:not(:disabled) {
+  background-color: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.14))) !important;
+  color: var(--deslop-primary, var(--foreground)) !important;
+}
+
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn]:active:not(:disabled) {
+  background-color: var(--state-pressed, var(--deslop-primary-12, rgba(127, 127, 127, 0.2))) !important;
+}
+
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn="settings"] {
+  order: 1;
+}
+
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn="limits"] {
+  order: 2;
+}
+
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn] > span.truncate {
+  display: none !important;
+}
+
+/* Titlebar slot placed immediately left of native Windows window controls */
+.mtm-titlebar-slot {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(env(titlebar-area-x, 0px) + env(titlebar-area-width, calc(100% - 138px)));
+  transform: translateX(-100%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+  z-index: 30;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.mtm-titlebar-slot button {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* Native-matching floating tooltip for mini-toolbars (isolated from stock [data-component="tooltip"] roll queries) */
+.mtm-tooltip {
+  position: fixed;
+  z-index: 10050;
+  overflow-wrap: anywhere;
+  white-space: nowrap;
+  max-width: 260px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  color: #fff;
+  background: light-dark(#1f1f1f, #383838);
+  box-shadow: 0 4px 12px -2px #0000003d;
+  font-family: var(--font-family-sans);
+  font-size: 14px;
+  font-style: normal;
+  font-weight: var(--font-weight-regular, 400);
+  letter-spacing: var(--letter-spacing-normal, normal);
+  line-height: 20px;
+  pointer-events: none !important;
+  animation: 0.125s cubic-bezier(0.22, 1, 0.36, 1) tooltip-flow;
+}
+
+.mtm-tooltip[data-expanded] {
+  opacity: 1;
+}
+
+.mtm-tooltip[data-roll]:not([data-closed]) {
+  animation: none;
+}
+
+.mtm-tooltip[data-closed] {
+  opacity: 0;
+  animation: 75ms cubic-bezier(0.4, 0, 1, 1) forwards tooltip-ebb;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mtm-tooltip {
+    animation: none !important;
+  }
+}
+
+.mtm-tooltip[hidden] {
+  display: none !important;
+}
+

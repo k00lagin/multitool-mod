@@ -38,6 +38,10 @@ export const DEFAULT_CONFIG = Object.freeze({
   devtools: {
     // Toggle Electron DevTools via Ctrl+Shift+I
     ctrlShiftI: false
+  },
+  appearance: {
+    // Compact icon-only sidebar footer (Settings + Limits) and Theme toggle in window titlebar
+    miniToolbars: true
   }
 });
 
@@ -79,6 +83,11 @@ function normalizeConfig(raw) {
 
   const d = raw.devtools && typeof raw.devtools === "object" ? raw.devtools : {};
   base.devtools.ctrlShiftI = d.ctrlShiftI === true;
+
+  const a = raw.appearance && typeof raw.appearance === "object" ? raw.appearance : {};
+  if (typeof a.miniToolbars === "boolean") {
+    base.appearance.miniToolbars = a.miniToolbars;
+  }
   return base;
 }
 
@@ -152,6 +161,10 @@ export function createConfigStore() {
       devtools: {
         ...state.devtools,
         ...(patch?.devtools && typeof patch.devtools === "object" ? patch.devtools : {})
+      },
+      appearance: {
+        ...state.appearance,
+        ...(patch?.appearance && typeof patch.appearance === "object" ? patch.appearance : {})
       }
     });
     state = next;
