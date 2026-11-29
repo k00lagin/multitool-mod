@@ -7,6 +7,7 @@ import { installIpcHooks } from "./hooks/ipc.mjs";
 import { createPluginManager } from "./plugin-manager.mjs";
 import { createTelemetryControlPlugin } from "./plugins/telemetry-control.mjs";
 import { createUpdateControlPlugin } from "./plugins/update-control.mjs";
+import { createWindowIconPlugin } from "./plugins/window-icon.mjs";
 import { createSettingsTabPlugin } from "./plugins/settings-tab.mjs";
 
 let initialized = false;
@@ -42,6 +43,7 @@ export async function bootstrap(env) {
   const plugins = createPluginManager(context);
   plugins.register(createTelemetryControlPlugin());
   plugins.register(createUpdateControlPlugin());
+  plugins.register(createWindowIconPlugin());
   plugins.register(createSettingsTabPlugin());
   await plugins.initAll();
 

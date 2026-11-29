@@ -130,6 +130,7 @@
 }
 
 .mtm-section {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -628,5 +629,144 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 2px;
+}
+
+/* Compact window icon controls & 3-dots menu */
+.mtm-icon-row {
+  flex-wrap: wrap;
+}
+
+.mtm-icon-actions {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mtm-icon-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--deslop-primary-5, rgba(127, 127, 127, 0.08));
+  transition: opacity 120ms ease;
+}
+
+.mtm-icon-segment.mtm-master-off {
+  opacity: 0.65;
+}
+
+.mtm-icon-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px 0 5px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: 500 12px / 16px var(--font-family-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.mtm-icon-seg-btn:hover:not(:disabled) {
+  color: var(--foreground);
+  background: var(--deslop-primary-8, rgba(127, 127, 127, 0.12));
+}
+
+.mtm-icon-seg-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.mtm-icon-seg-btn-active {
+  background: var(--deslop-primary-12, rgba(127, 127, 127, 0.22));
+  color: var(--foreground);
+}
+
+.mtm-icon-seg-img {
+  width: 18px;
+  height: 18px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.mtm-icon-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--deslop-primary-60, var(--muted-foreground));
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.mtm-icon-menu-btn:hover,
+.mtm-icon-menu-btn-open {
+  background: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.16)));
+  color: var(--foreground);
+}
+
+.mtm-menu {
+  position: absolute;
+  z-index: 50;
+  min-width: 184px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised-stronger-non-alpha, var(--background-base, #1d1d1d));
+  color: var(--foreground);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-family-sans);
+}
+
+.mtm-menu[hidden] {
+  display: none;
+}
+
+.mtm-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: 400 13px / 18px var(--font-family-sans);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 100ms ease;
+}
+
+.mtm-menu-item:hover:not(:disabled) {
+  background: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.16)));
+}
+
+.mtm-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mtm-menu-item svg {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.mtm-error-text {
+  color: #ef4444;
 }
 

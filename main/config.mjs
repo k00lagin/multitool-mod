@@ -28,6 +28,12 @@ export const DEFAULT_CONFIG = Object.freeze({
     channel: "prod",
     // Versions the user chose to ignore in the floating notification
     ignoredVersions: []
+  },
+  windowIcon: {
+    // Replace window/taskbar icon at runtime using the titlebar SVG mark
+    enabled: false,
+    // Style preset matching MultiTool's titlebar in dark or light theme ("dark" | "light")
+    variant: "dark"
   }
 });
 
@@ -59,6 +65,12 @@ function normalizeConfig(raw) {
           .map((v) => v.trim())
       )
     ].slice(-50);
+  }
+
+  const w = raw.windowIcon && typeof raw.windowIcon === "object" ? raw.windowIcon : {};
+  base.windowIcon.enabled = w.enabled === true;
+  if (w.variant === "dark" || w.variant === "light") {
+    base.windowIcon.variant = w.variant;
   }
   return base;
 }
@@ -125,6 +137,10 @@ export function createConfigStore() {
       updates: {
         ...state.updates,
         ...(patch?.updates && typeof patch.updates === "object" ? patch.updates : {})
+      },
+      windowIcon: {
+        ...state.windowIcon,
+        ...(patch?.windowIcon && typeof patch.windowIcon === "object" ? patch.windowIcon : {})
       }
     });
     state = next;

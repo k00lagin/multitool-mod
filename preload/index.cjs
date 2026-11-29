@@ -28,6 +28,14 @@ const modApi = {
     const handler = (_event, state) => cb(state);
     ipcRenderer.on("mod:update-state", handler);
     return () => ipcRenderer.removeListener("mod:update-state", handler);
+  },
+  getWindowIconState: () => ipcRenderer.invoke("mod:window-icon:get-state"),
+  applyRenderedWindowIcon: (payload) => ipcRenderer.invoke("mod:window-icon:apply-rendered", payload),
+  openWindowIconFolder: () => ipcRenderer.invoke("mod:window-icon:open-folder"),
+  onWindowIconState: (cb) => {
+    const handler = (_event, state) => cb(state);
+    ipcRenderer.on("mod:window-icon-state", handler);
+    return () => ipcRenderer.removeListener("mod:window-icon-state", handler);
   }
 };
 
