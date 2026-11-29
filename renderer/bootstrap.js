@@ -1,0 +1,27 @@
+import { initSettingsHost, registerSettingsSection } from "./ui/settings-host.js";
+import { createTelemetrySettingsSection } from "./plugins/telemetry-settings.js";
+import { createUpdateSettingsSection } from "./plugins/update-settings.js";
+import { initUpdateToast } from "./plugins/update-toast.js";
+
+function bootstrapRenderer() {
+  if (window.__multitoolModRendererBooted) return;
+  window.__multitoolModRendererBooted = true;
+
+  // Public extension API for future UI plugins/scripts
+  window.multitoolModUI = {
+    registerSettingsSection
+  };
+
+  registerSettingsSection(createTelemetrySettingsSection());
+  registerSettingsSection(createUpdateSettingsSection());
+  initSettingsHost();
+  initUpdateToast();
+
+  console.log("[MultiToolMod] Renderer initialized");
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bootstrapRenderer, { once: true });
+} else {
+  bootstrapRenderer();
+}
