@@ -787,6 +787,7 @@ html[data-mtm-mini-toolbars="true"] [data-mtm-mini-footer="true"] {
   justify-content: flex-start;
   gap: 4px !important;
   padding: 6px 8px !important;
+  border-top: 0 !important;
 }
 
 html[data-mtm-mini-toolbars="true"] [data-mtm-mini-footer="true"] > [data-slot="fluid-hover-highlight"] {
