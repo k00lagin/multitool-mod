@@ -3,6 +3,8 @@ import { createTelemetrySettingsSection } from "./plugins/telemetry-settings.js"
 import { createWindowIconSettingsSection, initWindowIconSync } from "./plugins/window-icon-settings.js";
 import { createDevtoolsSettingsSection } from "./plugins/devtools-settings.js";
 import { createUpdateSettingsSection } from "./plugins/update-settings.js";
+import { createSharingSettingsSection } from "./plugins/sharing-settings.js";
+import { initMultishefPicker } from "./plugins/multishef-picker.js";
 import { initUpdateToast } from "./plugins/update-toast.js";
 import { initMiniToolbars } from "./plugins/mini-toolbars.js";
 import { initHeaderWordmark } from "./plugins/header-wordmark.js";
@@ -19,6 +21,7 @@ function bootstrapRenderer() {
 
   registerSettingsSection(createTelemetrySettingsSection());
   registerSettingsSection(createWindowIconSettingsSection());
+  registerSettingsSection(createSharingSettingsSection());
   registerSettingsSection(createDevtoolsSettingsSection());
   registerSettingsSection(createUpdateSettingsSection());
   initSettingsHost();
@@ -26,6 +29,7 @@ function bootstrapRenderer() {
   initWindowIconSync();
   initMiniToolbars();
   initHeaderWordmark();
+  initMultishefPicker();
 
   console.log("[MultiToolMod] Renderer initialized");
 }

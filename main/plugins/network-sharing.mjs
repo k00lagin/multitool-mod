@@ -1,0 +1,1187 @@
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import http from "node:http";
+import net from "node:net";
+import crypto from "node:crypto";
+import { app } from "electron";
+import {
+  classifyAddressKind,
+  createEndpointDiscovery,
+  parseDirectConnectionInput
+} from "../network/endpoints.mjs";
+
+const DIRECT_PROTOCOL_VERSION = 1;
+const PEER_PROBE_TIMEOUT_MS = 4500;
+const REQUEST_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
+
+function timingSafeEqualsString(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const ba = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+function resolveHomeChatsDir() {
+  if (process.env.GIGATOOL_HOME_CHATS_DIR && process.env.GIGATOOL_HOME_CHATS_DIR.trim()) {
+    return process.env.GIGATOOL_HOME_CHATS_DIR.trim();
+  }
+  try {
+    return path.join(app.getPath("documents"), "MultiTool", "HomeChats");
+  } catch {
+    return path.join(os.homedir(), "Documents", "MultiTool", "HomeChats");
+  }
+}
+
+function allocateHomeChatDirectory() {
+  const baseDir = resolveHomeChatsDir();
+  fs.mkdirSync(baseDir, { recursive: true });
+  let maxNum = 0;
+  try {
+    for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const m = /^Chat\s+(\d+)$/i.exec(entry.name);
+      if (m) {
+        const n = Number.parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+  } catch {
+  }
+  for (let i = maxNum + 1; i < maxNum + 1000; i++) {
+    const candidate = path.join(baseDir, `Chat ${i}`);
+    if (!fs.existsSync(candidate)) {
+      fs.mkdirSync(candidate, { recursive: true });
+      return candidate;
+    }
+  }
+  const fallback = path.join(baseDir, `Chat ${Date.now()}`);
+  fs.mkdirSync(fallback, { recursive: true });
+  return fallback;
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > REQUEST_BODY_LIMIT_BYTES) {
+        reject(new Error("Body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (chunks.length === 0) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        resolve({});
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function setCorsHeaders(req, res) {
+  const origin = req.headers.origin;
+  res.setHeader("Access-Control-Allow-Origin", origin || "*");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Authorization, Content-Type, X-Opencode-Directory, X-Opencode-Workspace, X-MultiTool-Direct, Cache-Control, Last-Event-ID, Accept"
+  );
+  res.setHeader("Access-Control-Expose-Headers", "Content-Type, X-MultiTool-Direct-Version");
+  res.setHeader("X-MultiTool-Direct-Version", String(DIRECT_PROTOCOL_VERSION));
+}
+
+function sendJson(req, res, statusCode, payload) {
+  setCorsHeaders(req, res);
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Length": Buffer.byteLength(body)
+  });
+  res.end(body);
+}
+
+/**
+ * In-memory protocol patch for `index-*.js`:
+ * - Exposes MultiTool's live `ServerProvider` context on `window.__multitoolModServer`.
+ * - Exposes `MemoryRouter`'s `routerHistory` on `window.__multitoolModRouter`.
+ * - Notifies `window.__multitoolModOnSessionCreated` immediately after `session.create`
+ *   so remote chats are bound to their host machine before navigation.
+ * - Prevents cross-host homeChats/pinnedSessions reconciliation from deleting chats
+ *   that belong to another computer.
+ */
+export function transformIndexServerBridge(code) {
+  let patched = code;
+  const notes = [];
+
+  const serverAnchorRe =
+    /(return\s*\{\s*ready:\s*isReady,\s*healthy,\s*isLocal,\s*get\s+key\(\)\s*\{\s*return\s+state\d*\.active;\s*\},[\s\S]*?touch\(directory\)\s*\{[\s\S]*?\}\s*\}\s*\};)/;
+  if (!serverAnchorRe.test(patched)) {
+    return { applied: false, code, note: "ServerProvider return anchor not found" };
+  }
+  patched = patched.replace(serverAnchorRe, (block) => {
+    const objExpr = block.replace(/^return\s*/, "").replace(/;\s*$/, "");
+    return (
+      `const __mtmServerApi = ${objExpr};\n` +
+      `      if (typeof window !== "undefined") {\n` +
+      `        window.__multitoolModServer = __mtmServerApi;\n` +
+      `        window.dispatchEvent(new CustomEvent("mtm-server-ready"));\n` +
+      `      }\n` +
+      `      return __mtmServerApi;`
+    );
+  });
+  notes.push("ServerProvider bridge");
+
+  const routerAnchorRe = /const\s+routerHistory\s*=\s*createMemoryHistory\(\);/;
+  if (routerAnchorRe.test(patched)) {
+    patched = patched.replace(
+      routerAnchorRe,
+      `const routerHistory = createMemoryHistory();\n` +
+        `if (typeof window !== "undefined") {\n` +
+        `  window.__multitoolModRouter = routerHistory;\n` +
+        `  window.dispatchEvent(new CustomEvent("mtm-router-ready"));\n` +
+        `}`
+    );
+    notes.push("routerHistory bridge");
+  }
+
+  const sessionCreatedRe = /(if\s*\(\s*created\s*\)\s*\{\s*\n?\s*seed\(\s*sessionDirectory\s*,\s*created\s*\)\s*;)/;
+  if (sessionCreatedRe.test(patched)) {
+    patched = patched.replace(
+      sessionCreatedRe,
+      `if (created) {\n` +
+        `        if (typeof window !== "undefined") window.__multitoolModOnSessionCreated?.(created, sessionDirectory);\n` +
+        `        seed(sessionDirectory, created);`
+    );
+    notes.push("session.create hook");
+  }
+
+  const settlePendingRe =
+    /const\s+(pending\d*)\s*=\s*layout\.homeChats\.list\(\)\.filter\(\((c\d*)\)\s*=>\s*\2\.directory\s*===\s*directory\s*&&\s*!\2\.title\);/;
+  if (settlePendingRe.test(patched)) {
+    patched = patched.replace(
+      settlePendingRe,
+      `const $1 = layout.homeChats.list().filter(($2) => $2.directory === directory && !$2.title && (typeof window === "undefined" || window.__multitoolModIsSessionOnCurrentServer?.($2.sessionID) !== false));`
+    );
+    notes.push("homeChats cross-host guard");
+  }
+
+  const pinned404Re =
+    /if\s*\(\s*result\.response\.status\s*===\s*404\s*\)\s*layout\.pinnedSessions\.unpin\(\s*pin\.directory\s*,\s*pin\.sessionID\s*\);/g;
+  if (pinned404Re.test(patched)) {
+    patched = patched.replace(
+      pinned404Re,
+      `if (result.response.status === 404 && (typeof window === "undefined" || window.__multitoolModIsSessionOnCurrentServer?.(pin.sessionID) !== false)) layout.pinnedSessions.unpin(pin.directory, pin.sessionID);`
+    );
+    notes.push("pinnedSessions cross-host guard");
+  }
+
+  return {
+    applied: true,
+    code: patched,
+    note: `Applied MultiShef index hooks (${notes.join(", ")})`
+  };
+}
+
+/**
+ * In-memory protocol patch for `home-*.js`:
+ * Allows starting a new chat from Home when connected to a remote MultiTool
+ * by requesting a remote HomeChat folder from the peer (Shef strategy).
+ */
+export function transformHomeRemoteDir(code) {
+  const anchorRe =
+    /(const\s+homePromptDirectory\s*=\s*createMemo\(\(\)\s*=>\s*\{[\s\S]*?return\s+layout\.projects\.list\(\)\[0\]\?\.worktree;\s*\}\);)/;
+  if (!anchorRe.test(code)) {
+    return { applied: false, code, note: "homePromptDirectory anchor not found" };
+  }
+  const replacement =
+    `const [mtmRemoteHomeDir] = createResource(\n` +
+    `    () => (!server.isLocal() && server.current?.http?.url) ? { url: server.current.http.url, generation: homeChatFolders.generation() } : void 0,\n` +
+    `    async () => {\n` +
+    `      try {\n` +
+    `        const fn = typeof window !== "undefined" ? window.__multitoolModAllocRemoteHomeDir : void 0;\n` +
+    `        if (typeof fn === "function") return await fn(server.current);\n` +
+    `      } catch {\n` +
+    `      }\n` +
+    `      return void 0;\n` +
+    `    }\n` +
+    `  );\n` +
+    `  const homePromptDirectory = createMemo(() => {\n` +
+    `    if (server.isLocal() && platform.createHomeChatDirectory) {\n` +
+    `      const current = homeChatDirectory();\n` +
+    `      if (current?.generation === homeChatFolders.generation() && current.directory && !layout.homeChats.list().some((chat) => chat.directory === current.directory)) {\n` +
+    `        return current.directory;\n` +
+    `      }\n` +
+    `      return unusedPendingHomeChatDirectory();\n` +
+    `    }\n` +
+    `    return mtmRemoteHomeDir() || layout.projects.list()[0]?.worktree;\n` +
+    `  });`;
+
+  const patched = code.replace(anchorRe, () => replacement);
+  return {
+    applied: true,
+    code: patched,
+    note: "Enabled remote HomeChat directory allocation for MultiShef remote chats"
+  };
+}
+
+export function createNetworkSharingPlugin() {
+  return {
+    id: "network-sharing",
+    name: "Direct Network Access & MultiShef",
+    version: "0.1.0",
+    description:
+      "Direct LAN/Tailscale/NetBird access bypassing the relay server + MultiShef direct MultiTool-to-MultiTool chats.",
+
+    setup({ config, ipc, protocol, modVersion }) {
+      const discovery = createEndpointDiscovery();
+
+      // Local MultiTool sidecar credentials captured from stock `await-initialization`
+      let localSidecar = null; // { url, username, password, port }
+
+      // Direct HTTP/SSE/WS gateway server state
+      let directServer = null;
+      let boundPort = null;
+      let serverError = null;
+      let startingServer = false;
+
+      // Cached live peer health map: peerId -> { status, latencyMs, deviceName, appVersion, modVersion, direct, error, checkedAt }
+      const peerHealth = new Map();
+
+      function getDeviceName() {
+        try {
+          return os.hostname() || "MultiTool PC";
+        } catch {
+          return "MultiTool PC";
+        }
+      }
+
+      function getAccessToken() {
+        return config.get().sharing.networkAccess.accessToken;
+      }
+
+      function verifyRequestAuth(req, parsedUrl) {
+        const expected = getAccessToken();
+        if (!expected) return false;
+
+        const authHeader = req.headers.authorization;
+        if (typeof authHeader === "string" && authHeader.trim()) {
+          if (/^Bearer\s+/i.test(authHeader)) {
+            const candidate = authHeader.replace(/^Bearer\s+/i, "").trim();
+            if (timingSafeEqualsString(candidate, expected)) return true;
+          } else if (/^Basic\s+/i.test(authHeader)) {
+            try {
+              const decoded = Buffer.from(authHeader.replace(/^Basic\s+/i, "").trim(), "base64").toString("utf8");
+              const colonIdx = decoded.indexOf(":");
+              const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : decoded;
+              if (timingSafeEqualsString(pass, expected)) return true;
+            } catch {
+            }
+          }
+        }
+
+        // Allow query token for SSE/WS clients if provided
+        const qToken = parsedUrl?.searchParams?.get("token");
+        if (qToken && timingSafeEqualsString(qToken.trim(), expected)) return true;
+
+        return false;
+      }
+
+      function buildLocalSidecarAuthHeader() {
+        if (!localSidecar?.password) return null;
+        const user = localSidecar.username || "opencode";
+        return `Basic ${Buffer.from(`${user}:${localSidecar.password}`).toString("base64")}`;
+      }
+
+      async function localSidecarFetch(pathname, init = {}) {
+        if (!localSidecar?.url) {
+          throw new Error("Local MultiTool sidecar is not ready yet");
+        }
+        const headers = new Headers(init.headers || {});
+        const auth = buildLocalSidecarAuthHeader();
+        if (auth) headers.set("authorization", auth);
+        return fetch(new URL(pathname, localSidecar.url), {
+          ...init,
+          headers
+        });
+      }
+
+      async function handleDirectApi(req, res, parsedUrl) {
+        const pathname = parsedUrl.pathname;
+        const method = (req.method || "GET").toUpperCase();
+
+        // Shef strategy: GET /api/v1/multitool/connection
+        if (method === "GET" && pathname === "/api/v1/multitool/connection") {
+          const cfg = config.get().sharing.networkAccess;
+          const discovered = await discovery.discoverEndpoints({
+            port: boundPort || cfg.port,
+            networkEnabled: cfg.enabled,
+            defaultEndpointId: cfg.defaultEndpointId,
+            tailscaleServeEnabled: cfg.tailscaleServeEnabled,
+            tailscaleServePort: cfg.tailscaleServePort
+          });
+          return sendJson(req, res, 200, {
+            ok: true,
+            direct: true,
+            protocolVersion: DIRECT_PROTOCOL_VERSION,
+            deviceName: getDeviceName(),
+            hostname: os.hostname(),
+            platform: process.platform,
+            appVersion: app.getVersion(),
+            modVersion,
+            sidecarReady: Boolean(localSidecar?.url),
+            homeChatsDir: resolveHomeChatsDir(),
+            capabilities: ["direct-opencode", "shef-v1", "home-chat-dir", "sse", "ws"],
+            endpoints: discovered.endpoints.filter((e) => e.status === "available").map((e) => ({
+              id: e.id,
+              kind: e.kind,
+              label: e.label,
+              url: e.httpBaseUrl
+            }))
+          });
+        }
+
+        // Shef strategy: POST /api/v1/multitool/preview & /api/v1/multitool/claim
+        if (method === "POST" && (pathname === "/api/v1/multitool/preview" || pathname === "/api/v1/multitool/claim")) {
+          return sendJson(req, res, 200, {
+            ok: true,
+            confirmed: true,
+            direct: true,
+            protocolVersion: DIRECT_PROTOCOL_VERSION,
+            deviceName: getDeviceName(),
+            hostname: os.hostname(),
+            platform: process.platform,
+            appVersion: app.getVersion(),
+            modVersion,
+            sidecarReady: Boolean(localSidecar?.url),
+            homeChatsDir: resolveHomeChatsDir(),
+            capabilities: ["direct-opencode", "shef-v1", "home-chat-dir", "sse", "ws"]
+          });
+        }
+
+        // Direct HomeChat directory allocator for remote MultiTool peers
+        if (method === "POST" && pathname === "/api/v1/multitool/home-chat-dir") {
+          try {
+            const directory = allocateHomeChatDirectory();
+            return sendJson(req, res, 200, { ok: true, directory });
+          } catch (err) {
+            return sendJson(req, res, 500, { ok: false, error: err?.message || String(err) });
+          }
+        }
+
+        // Shef strategy: GET /api/v1/multitool/chats
+        if (method === "GET" && pathname === "/api/v1/multitool/chats") {
+          try {
+            const r = await localSidecarFetch("/session");
+            const data = await r.json().catch(() => []);
+            return sendJson(req, res, r.ok ? 200 : r.status, { ok: r.ok, chats: Array.isArray(data) ? data : [] });
+          } catch (err) {
+            return sendJson(req, res, 503, { ok: false, error: err?.message || String(err) });
+          }
+        }
+
+        // Shef strategy: POST /api/v1/multitool/chats (create a remote chat)
+        if (method === "POST" && pathname === "/api/v1/multitool/chats") {
+          try {
+            const body = await readJsonBody(req);
+            const directory = typeof body?.directory === "string" && body.directory.trim()
+              ? body.directory.trim()
+              : allocateHomeChatDirectory();
+            const r = await localSidecarFetch("/session", {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-opencode-directory": directory
+              },
+              body: JSON.stringify(body?.title ? { title: String(body.title).slice(0, 200) } : {})
+            });
+            const data = await r.json().catch(() => ({}));
+            return sendJson(req, res, r.ok ? 200 : r.status, { ok: r.ok, directory, session: data });
+          } catch (err) {
+            return sendJson(req, res, 503, { ok: false, error: err?.message || String(err) });
+          }
+        }
+
+        // Shef strategy: POST /api/v1/multitool/chats/:chatId/tasks
+        const taskMatch = pathname.match(/^\/api\/v1\/multitool\/chats\/([A-Za-z0-9_-]+)\/tasks$/);
+        if (method === "POST" && taskMatch) {
+          try {
+            const sessionId = taskMatch[1];
+            const body = await readJsonBody(req);
+            const directory = typeof body?.directory === "string" && body.directory.trim() ? body.directory.trim() : "";
+            const text = typeof body?.text === "string" ? body.text : "";
+            const r = await localSidecarFetch(`/session/${encodeURIComponent(sessionId)}/prompt_async`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                ...(directory ? { "x-opencode-directory": directory } : {})
+              },
+              body: JSON.stringify({
+                parts: [{ type: "text", text }],
+                ...(body?.model ? { model: body.model } : {})
+              })
+            });
+            const data = await r.json().catch(() => ({}));
+            return sendJson(req, res, r.ok ? 200 : r.status, { ok: r.ok, sessionId, data });
+          } catch (err) {
+            return sendJson(req, res, 503, { ok: false, error: err?.message || String(err) });
+          }
+        }
+
+        // Shef strategy: POST /api/v1/multitool/tasks/:taskId/cancel
+        const cancelMatch = pathname.match(/^\/api\/v1\/multitool\/tasks\/([A-Za-z0-9_-]+)\/cancel$/);
+        if (method === "POST" && cancelMatch) {
+          try {
+            const sessionId = cancelMatch[1];
+            const body = await readJsonBody(req);
+            const directory = typeof body?.directory === "string" && body.directory.trim() ? body.directory.trim() : "";
+            const r = await localSidecarFetch(`/session/${encodeURIComponent(sessionId)}/abort`, {
+              method: "POST",
+              headers: directory ? { "x-opencode-directory": directory } : {}
+            });
+            return sendJson(req, res, r.ok ? 200 : r.status, { ok: r.ok, cancelled: r.ok });
+          } catch (err) {
+            return sendJson(req, res, 503, { ok: false, error: err?.message || String(err) });
+          }
+        }
+
+        return false;
+      }
+
+      function proxyHttpToSidecar(req, res, parsedUrl) {
+        if (!localSidecar?.url) {
+          return sendJson(req, res, 503, { error: "sidecar_starting", message: "MultiTool sidecar is starting" });
+        }
+
+        let targetUrl;
+        try {
+          targetUrl = new URL(localSidecar.url);
+        } catch {
+          return sendJson(req, res, 502, { error: "invalid_sidecar_url" });
+        }
+
+        // Strip ?token=... from forwarded path
+        const forwardUrl = new URL(parsedUrl.toString());
+        forwardUrl.searchParams.delete("token");
+        const forwardPath = forwardUrl.pathname + forwardUrl.search;
+
+        const outHeaders = { ...req.headers };
+        delete outHeaders.host;
+        delete outHeaders.origin;
+        delete outHeaders.referer;
+        const sidecarAuth = buildLocalSidecarAuthHeader();
+        if (sidecarAuth) {
+          outHeaders.authorization = sidecarAuth;
+        } else {
+          delete outHeaders.authorization;
+        }
+
+        const proxyReq = http.request(
+          {
+            hostname: targetUrl.hostname,
+            port: Number(targetUrl.port) || 80,
+            method: req.method,
+            path: forwardPath,
+            headers: outHeaders
+          },
+          (proxyRes) => {
+            const respHeaders = { ...proxyRes.headers };
+            const origin = req.headers.origin;
+            respHeaders["access-control-allow-origin"] = origin || "*";
+            respHeaders["access-control-allow-credentials"] = "true";
+            respHeaders["access-control-allow-headers"] =
+              "Authorization, Content-Type, X-Opencode-Directory, X-Opencode-Workspace, X-MultiTool-Direct, Cache-Control, Last-Event-ID, Accept";
+            respHeaders["x-multitool-direct-version"] = String(DIRECT_PROTOCOL_VERSION);
+
+            const contentType = String(respHeaders["content-type"] || "").toLowerCase();
+            if (contentType.includes("text/event-stream")) {
+              respHeaders["cache-control"] = "no-cache, no-transform";
+              respHeaders["x-accel-buffering"] = "no";
+            }
+
+            res.writeHead(proxyRes.statusCode || 502, respHeaders);
+            if (typeof res.flushHeaders === "function") res.flushHeaders();
+            proxyRes.pipe(res);
+          }
+        );
+
+        proxyReq.on("error", (err) => {
+          if (!res.headersSent) {
+            sendJson(req, res, 502, { error: "sidecar_proxy_error", message: err?.message || String(err) });
+          } else {
+            try {
+              res.end();
+            } catch {
+            }
+          }
+        });
+
+        res.on("close", () => {
+          if (!res.writableEnded && !proxyReq.destroyed) proxyReq.destroy();
+        });
+
+        req.pipe(proxyReq);
+      }
+
+      function proxyUpgradeToSidecar(req, socket, head) {
+        let parsedUrl;
+        try {
+          parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
+        } catch {
+          socket.destroy();
+          return;
+        }
+
+        if (!verifyRequestAuth(req, parsedUrl) || !localSidecar?.url) {
+          socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+          socket.destroy();
+          return;
+        }
+
+        let targetUrl;
+        try {
+          targetUrl = new URL(localSidecar.url);
+        } catch {
+          socket.destroy();
+          return;
+        }
+
+        const forwardUrl = new URL(parsedUrl.toString());
+        forwardUrl.searchParams.delete("token");
+        const forwardPath = forwardUrl.pathname + forwardUrl.search;
+
+        const upstream = net.connect(Number(targetUrl.port) || 80, targetUrl.hostname, () => {
+          const lines = [`${req.method || "GET"} ${forwardPath} HTTP/${req.httpVersion || "1.1"}`];
+          const sidecarAuth = buildLocalSidecarAuthHeader();
+          for (let i = 0; i < req.rawHeaders.length; i += 2) {
+            const k = req.rawHeaders[i];
+            const v = req.rawHeaders[i + 1];
+            const low = k.toLowerCase();
+            if (low === "host" || low === "authorization" || low === "origin") continue;
+            lines.push(`${k}: ${v}`);
+          }
+          lines.push(`Host: ${targetUrl.host}`);
+          if (sidecarAuth) lines.push(`Authorization: ${sidecarAuth}`);
+          lines.push("", "");
+          upstream.write(lines.join("\r\n"));
+          if (head && head.length > 0) upstream.write(head);
+          upstream.pipe(socket);
+          socket.pipe(upstream);
+        });
+
+        upstream.on("error", () => socket.destroy());
+        socket.on("error", () => upstream.destroy());
+      }
+
+      async function stopDirectServer() {
+        const srv = directServer;
+        directServer = null;
+        boundPort = null;
+        if (!srv) return;
+        await new Promise((resolve) => {
+          try {
+            srv.close(() => resolve());
+            if (typeof srv.closeAllConnections === "function") {
+              srv.closeAllConnections();
+            }
+          } catch {
+            resolve();
+          }
+        });
+      }
+
+      async function startDirectServer(port) {
+        if (startingServer) return;
+        startingServer = true;
+        serverError = null;
+        try {
+          await stopDirectServer();
+          const srv = http.createServer(async (req, res) => {
+            setCorsHeaders(req, res);
+            if ((req.method || "").toUpperCase() === "OPTIONS") {
+              res.writeHead(204);
+              res.end();
+              return;
+            }
+
+            let parsedUrl;
+            try {
+              parsedUrl = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
+            } catch {
+              return sendJson(req, res, 400, { error: "bad_request" });
+            }
+
+            if (!verifyRequestAuth(req, parsedUrl)) {
+              res.setHeader("WWW-Authenticate", 'Basic realm="MultiTool Direct", Bearer realm="MultiTool Direct"');
+              return sendJson(req, res, 401, { error: "unauthorized", message: "Invalid or missing access token" });
+            }
+
+            if (parsedUrl.pathname.startsWith("/api/v1/multitool/")) {
+              const handled = await handleDirectApi(req, res, parsedUrl);
+              if (handled !== false) return;
+            }
+
+            proxyHttpToSidecar(req, res, parsedUrl);
+          });
+
+          srv.on("upgrade", proxyUpgradeToSidecar);
+
+          await new Promise((resolve, reject) => {
+            srv.once("error", reject);
+            srv.listen(port, "0.0.0.0", () => {
+              srv.removeListener("error", reject);
+              resolve();
+            });
+          });
+
+          directServer = srv;
+          const addr = srv.address();
+          boundPort = typeof addr === "object" && addr ? addr.port : port;
+          serverError = null;
+          console.log(`[MultiToolMod] Direct Network Access listening on 0.0.0.0:${boundPort}`);
+        } catch (err) {
+          serverError = err?.code === "EADDRINUSE"
+            ? `Порт ${port} уже занят другим приложением`
+            : err?.message || String(err);
+          console.warn("[MultiToolMod] Failed to start Direct Network Access server:", serverError);
+        } finally {
+          startingServer = false;
+        }
+      }
+
+      async function syncServerState() {
+        const na = config.get().sharing.networkAccess;
+        if (na.enabled) {
+          if (!directServer || boundPort !== na.port) {
+            await startDirectServer(na.port);
+          }
+        } else {
+          serverError = null;
+          if (directServer) {
+            await stopDirectServer();
+            console.log("[MultiToolMod] Direct Network Access stopped");
+          }
+        }
+      }
+
+      function buildPeerAuthHeaders(token) {
+        const headers = {
+          Accept: "application/json",
+          "X-MultiTool-Direct": "1"
+        };
+        if (token) {
+          headers.Authorization = `Basic ${Buffer.from(`opencode:${token}`).toString("base64")}`;
+        }
+        return headers;
+      }
+
+      async function probePeerDirect({ url, token }) {
+        const parsed = parseDirectConnectionInput(url, token);
+        if (!parsed) {
+          return { ok: false, status: "offline", error: "Некорректный адрес сервера" };
+        }
+        const started = Date.now();
+        const headers = buildPeerAuthHeaders(parsed.token);
+
+        // 1) Try Shef-strategy direct handshake (`POST /api/v1/multitool/claim`)
+        try {
+          const claimRes = await fetch(`${parsed.url}/api/v1/multitool/claim`, {
+            method: "POST",
+            headers: {
+              ...headers,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              client: "multitool-multishef",
+              deviceName: getDeviceName(),
+              protocolVersion: DIRECT_PROTOCOL_VERSION
+            }),
+            signal: AbortSignal.timeout(PEER_PROBE_TIMEOUT_MS)
+          });
+
+          if (claimRes.status === 401 || claimRes.status === 403) {
+            return {
+              ok: false,
+              status: "unauthorized",
+              latencyMs: Date.now() - started,
+              error: "Неверный токен доступа"
+            };
+          }
+
+          if (claimRes.ok) {
+            const data = await claimRes.json().catch(() => ({}));
+            if (data?.confirmed || data?.ok) {
+              return {
+                ok: true,
+                status: "online",
+                direct: true,
+                latencyMs: Date.now() - started,
+                deviceName: data.deviceName || data.hostname || null,
+                hostname: data.hostname || null,
+                platform: data.platform || null,
+                appVersion: data.appVersion || null,
+                modVersion: data.modVersion || null,
+                capabilities: Array.isArray(data.capabilities) ? data.capabilities : [],
+                homeChatsDir: data.homeChatsDir || null,
+                networkKind: parsed.networkKind,
+                checkedAt: Date.now()
+              };
+            }
+          }
+        } catch (err) {
+          // Fall through to /global/health for plain OpenCode servers or report network error
+          const msg = err?.name === "TimeoutError" ? "Превышено время ожидания" : err?.message || String(err);
+          // Check if it's a pure connection failure — no point trying a second endpoint immediately if refused/timed out
+          if (err?.name === "TimeoutError" || /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|fetch failed/i.test(msg)) {
+            return {
+              ok: false,
+              status: "offline",
+              latencyMs: Date.now() - started,
+              error: msg,
+              networkKind: parsed.networkKind,
+              checkedAt: Date.now()
+            };
+          }
+        }
+
+        // 2) Fallback: check native MultiTool/OpenCode `/global/health`
+        try {
+          const healthRes = await fetch(`${parsed.url}/global/health`, {
+            method: "GET",
+            headers,
+            signal: AbortSignal.timeout(PEER_PROBE_TIMEOUT_MS)
+          });
+          if (healthRes.status === 401 || healthRes.status === 403) {
+            return {
+              ok: false,
+              status: "unauthorized",
+              latencyMs: Date.now() - started,
+              error: "Неверный токен доступа",
+              checkedAt: Date.now()
+            };
+          }
+          if (healthRes.ok) {
+            const data = await healthRes.json().catch(() => ({}));
+            if (data?.healthy) {
+              return {
+                ok: true,
+                status: "online",
+                direct: false,
+                latencyMs: Date.now() - started,
+                deviceName: null,
+                appVersion: data.version || null,
+                networkKind: parsed.networkKind,
+                checkedAt: Date.now()
+              };
+            }
+          }
+          return {
+            ok: false,
+            status: "offline",
+            latencyMs: Date.now() - started,
+            error: `HTTP ${healthRes.status}`,
+            checkedAt: Date.now()
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            status: "offline",
+            latencyMs: Date.now() - started,
+            error: err?.name === "TimeoutError" ? "Превышено время ожидания" : err?.message || String(err),
+            checkedAt: Date.now()
+          };
+        }
+      }
+
+      async function buildStateSnapshot({ forceEndpoints = false } = {}) {
+        const cfg = config.get().sharing;
+        const na = cfg.networkAccess;
+        const ms = cfg.multishef;
+
+        const discovered = await discovery.discoverEndpoints({
+          port: boundPort || na.port,
+          networkEnabled: na.enabled,
+          defaultEndpointId: na.defaultEndpointId,
+          tailscaleServeEnabled: na.tailscaleServeEnabled,
+          tailscaleServePort: na.tailscaleServePort,
+          force: forceEndpoints
+        });
+
+        const defaultUrl = discovered.defaultEndpoint?.httpBaseUrl || `http://127.0.0.1:${boundPort || na.port}/`;
+        const pairingUri = na.enabled && na.accessToken
+          ? `${defaultUrl.replace(/\/+$/, "")}/?token=${encodeURIComponent(na.accessToken)}`
+          : null;
+
+        const peers = ms.peers.map((peer) => {
+          const live = peerHealth.get(peer.id) || { status: "unknown" };
+          return {
+            ...peer,
+            networkKind: peer.networkKind || classifyAddressKind(peer.url),
+            live
+          };
+        });
+
+        return {
+          deviceName: getDeviceName(),
+          sidecarReady: Boolean(localSidecar?.url),
+          networkAccess: {
+            enabled: na.enabled,
+            running: Boolean(directServer),
+            port: na.port,
+            boundPort,
+            error: serverError,
+            accessToken: na.accessToken,
+            pairingUri,
+            defaultEndpointId: discovered.defaultEndpointId,
+            defaultEndpoint: discovered.defaultEndpoint,
+            endpoints: discovered.endpoints,
+            tailscaleServeEnabled: na.tailscaleServeEnabled,
+            tailscaleServePort: na.tailscaleServePort,
+            tailscale: discovered.tailscale,
+            netbird: discovered.netbird
+          },
+          multishef: {
+            enabled: ms.enabled,
+            defaultTargetId: ms.defaultTargetId,
+            peers,
+            sessionHosts: ms.sessionHosts || {}
+          }
+        };
+      }
+
+      async function broadcastState(opts) {
+        try {
+          const snapshot = await buildStateSnapshot(opts);
+          ipc.broadcast("mod:sharing-state", snapshot);
+          return snapshot;
+        } catch (err) {
+          console.warn("[MultiToolMod] Failed to build sharing state:", err?.message || err);
+          return null;
+        }
+      }
+
+      // Observe MultiTool's local sidecar startup via IPC (zero app.asar modification)
+      ipc.observeHandle("await-initialization", (res) => {
+        if (res && typeof res.url === "string" && res.url.startsWith("http")) {
+          localSidecar = {
+            url: res.url,
+            username: res.username || "opencode",
+            password: res.password || ""
+          };
+          console.log(`[MultiToolMod] Captured local sidecar target: ${localSidecar.url}`);
+          void broadcastState();
+        }
+      });
+
+      // Minimal in-memory protocol patches for MultiShef server switching & remote HomeChat dir
+      protocol.addChunkPatch({
+        id: "index-multishef-server-bridge",
+        match: /^\/assets\/index-[^/]+\.js$/,
+        transform: transformIndexServerBridge
+      });
+
+      protocol.addChunkPatch({
+        id: "home-multishef-remote-dir",
+        match: /^\/assets\/home-[^/]+\.js$/,
+        transform: transformHomeRemoteDir
+      });
+
+      // Boot direct server if already enabled in saved config
+      void syncServerState();
+
+      app.on("before-quit", () => {
+        void stopDirectServer();
+      });
+
+      // IPC endpoints for Sharing settings tab and MultiShef new-chat picker
+      ipc.handleMod("mod:sharing:get-state", () => buildStateSnapshot());
+
+      ipc.handleMod("mod:sharing:refresh-endpoints", () => broadcastState({ forceEndpoints: true }));
+
+      ipc.handleMod("mod:sharing:set-network-access", async (_event, patch) => {
+        const nextPatch = {};
+        if (typeof patch?.enabled === "boolean") nextPatch.enabled = patch.enabled;
+        if (patch?.port !== undefined) nextPatch.port = patch.port;
+        if (patch?.defaultEndpointId !== undefined) nextPatch.defaultEndpointId = patch.defaultEndpointId;
+        if (typeof patch?.tailscaleServePort === "number") nextPatch.tailscaleServePort = patch.tailscaleServePort;
+
+        const nextCfg = config.update({ sharing: { networkAccess: nextPatch } });
+        ipc.broadcast("mod:config-changed", nextCfg);
+        await syncServerState();
+        return broadcastState({ forceEndpoints: true });
+      });
+
+      ipc.handleMod("mod:sharing:regenerate-token", async () => {
+        const nextToken = crypto.randomBytes(24).toString("base64url");
+        const nextCfg = config.update({ sharing: { networkAccess: { accessToken: nextToken } } });
+        ipc.broadcast("mod:config-changed", nextCfg);
+        return broadcastState();
+      });
+
+      ipc.handleMod("mod:sharing:tailscale-serve", async (_event, input) => {
+        const enabled = Boolean(input?.enabled);
+        const cfg = config.get().sharing.networkAccess;
+        const servePort = Number.isInteger(input?.port) ? input.port : cfg.tailscaleServePort || 443;
+        const localPort = boundPort || cfg.port;
+
+        if (enabled && !cfg.enabled) {
+          config.update({ sharing: { networkAccess: { enabled: true } } });
+          await syncServerState();
+        }
+
+        if (enabled) {
+          await discovery.enableTailscaleServe(boundPort || localPort, servePort);
+        } else {
+          await discovery.disableTailscaleServe(servePort, boundPort || localPort);
+        }
+
+        const nextCfg = config.update({
+          sharing: {
+            networkAccess: {
+              tailscaleServeEnabled: enabled,
+              tailscaleServePort: servePort
+            }
+          }
+        });
+        ipc.broadcast("mod:config-changed", nextCfg);
+        return broadcastState({ forceEndpoints: true });
+      });
+
+      ipc.handleMod("mod:sharing:set-multishef", async (_event, patch) => {
+        const nextPatch = {};
+        if (typeof patch?.enabled === "boolean") nextPatch.enabled = patch.enabled;
+        if (typeof patch?.defaultTargetId === "string") nextPatch.defaultTargetId = patch.defaultTargetId;
+        const nextCfg = config.update({ sharing: { multishef: nextPatch } });
+        ipc.broadcast("mod:config-changed", nextCfg);
+        return broadcastState();
+      });
+
+      ipc.handleMod("mod:sharing:probe-peer", async (_event, input) => {
+        const result = await probePeerDirect({
+          url: input?.url,
+          token: input?.token
+        });
+        if (input?.peerId) {
+          peerHealth.set(input.peerId, result);
+          void broadcastState();
+        }
+        return result;
+      });
+
+      ipc.handleMod("mod:sharing:probe-all-peers", async () => {
+        const peers = config.get().sharing.multishef.peers;
+        await Promise.all(
+          peers.map(async (peer) => {
+            const res = await probePeerDirect({ url: peer.url, token: peer.token });
+            peerHealth.set(peer.id, res);
+          })
+        );
+        return broadcastState();
+      });
+
+      ipc.handleMod("mod:sharing:add-peer", async (_event, input) => {
+        const parsed = parseDirectConnectionInput(input?.url, input?.token);
+        if (!parsed) {
+          throw new Error("Укажите корректный адрес компьютера (например, http://192.168.1.50:4096)");
+        }
+        const probe = input?.skipProbe ? null : await probePeerDirect(parsed);
+        if (probe && !probe.ok) {
+          throw new Error(probe.error || "Не удалось подключиться к удалённому MultiTool");
+        }
+
+        const existing = config.get().sharing.multishef.peers;
+        const id = `peer_${crypto.randomBytes(6).toString("hex")}`;
+        const name =
+          (typeof input?.name === "string" && input.name.trim()) ||
+          probe?.deviceName ||
+          parsed.url.replace(/^https?:\/\//i, "");
+
+        const newPeer = {
+          id,
+          name: name.slice(0, 80),
+          url: parsed.url,
+          token: parsed.token,
+          networkKind: parsed.networkKind,
+          addedAt: Date.now()
+        };
+
+        const nextPeers = [...existing.filter((p) => p.url !== parsed.url), newPeer];
+        if (probe) peerHealth.set(id, probe);
+
+        const nextCfg = config.update({
+          sharing: {
+            multishef: {
+              peers: nextPeers
+            }
+          }
+        });
+        ipc.broadcast("mod:config-changed", nextCfg);
+        const state = await broadcastState();
+        return { peer: newPeer, probe, state };
+      });
+
+      ipc.handleMod("mod:sharing:update-peer", async (_event, input) => {
+        const peerId = typeof input?.id === "string" ? input.id : "";
+        const existing = config.get().sharing.multishef.peers;
+        const current = existing.find((p) => p.id === peerId);
+        if (!current) throw new Error("Компьютер не найден");
+
+        const parsed = parseDirectConnectionInput(input?.url ?? current.url, input?.token ?? current.token);
+        if (!parsed) throw new Error("Некорректный адрес компьютера");
+
+        const updated = {
+          ...current,
+          name: (typeof input?.name === "string" && input.name.trim() ? input.name.trim() : current.name).slice(0, 80),
+          url: parsed.url,
+          token: input?.token !== undefined ? parsed.token : current.token,
+          networkKind: parsed.networkKind
+        };
+
+        const nextPeers = existing.map((p) => (p.id === peerId ? updated : p));
+        const currentHosts = config.get().sharing.multishef.sessionHosts || {};
+        let hostsChanged = false;
+        const nextHosts = { ...currentHosts };
+        for (const [sid, host] of Object.entries(nextHosts)) {
+          if (host && (host.peerId === peerId || host.url === current.url)) {
+            nextHosts[sid] = {
+              ...host,
+              peerId: updated.id,
+              url: updated.url,
+              name: updated.name
+            };
+            hostsChanged = true;
+          }
+        }
+        const nextCfg = config.update({
+          sharing: {
+            multishef: {
+              peers: nextPeers,
+              ...(hostsChanged ? { sessionHosts: nextHosts } : {})
+            }
+          }
+        });
+        ipc.broadcast("mod:config-changed", nextCfg);
+
+        const probe = await probePeerDirect({ url: updated.url, token: updated.token });
+        peerHealth.set(peerId, probe);
+        const state = await broadcastState();
+        return { peer: updated, probe, state };
+      });
+
+      ipc.handleMod("mod:sharing:remove-peer", async (_event, peerId) => {
+        const existing = config.get().sharing.multishef.peers;
+        const nextPeers = existing.filter((p) => p.id !== peerId);
+        peerHealth.delete(peerId);
+        const nextCfg = config.update({ sharing: { multishef: { peers: nextPeers } } });
+        ipc.broadcast("mod:config-changed", nextCfg);
+        return broadcastState();
+      });
+
+      ipc.handleMod("mod:sharing:alloc-remote-chat-dir", async (_event, input) => {
+        const urlRaw = typeof input?.url === "string" ? input.url : "";
+        const token = typeof input?.token === "string" ? input.token : "";
+        const peerId = typeof input?.peerId === "string" ? input.peerId : "";
+        const peers = config.get().sharing.multishef.peers;
+        const matched =
+          (peerId && peers.find((p) => p.id === peerId)) ||
+          peers.find((p) => p.url === urlRaw.replace(/\/+$/, ""));
+
+        const targetUrl = (matched?.url || urlRaw).replace(/\/+$/, "");
+        const targetToken = matched?.token || token;
+        if (!targetUrl) return { ok: false, directory: null };
+
+        const headers = {
+          ...buildPeerAuthHeaders(targetToken),
+          "Content-Type": "application/json"
+        };
+
+        // 1) Try our direct HomeChat allocator endpoint on the remote MultiTool
+        try {
+          const res = await fetch(`${targetUrl}/api/v1/multitool/home-chat-dir`, {
+            method: "POST",
+            headers,
+            body: "{}",
+            signal: AbortSignal.timeout(PEER_PROBE_TIMEOUT_MS)
+          });
+          if (res.ok) {
+            const data = await res.json().catch(() => ({}));
+            if (typeof data?.directory === "string" && data.directory.trim()) {
+              return { ok: true, directory: data.directory.trim() };
+            }
+          }
+        } catch {
+        }
+
+        // 2) Fallback: ask remote OpenCode server for its current project/path
+        try {
+          const res = await fetch(`${targetUrl}/path`, {
+            method: "GET",
+            headers,
+            signal: AbortSignal.timeout(PEER_PROBE_TIMEOUT_MS)
+          });
+          if (res.ok) {
+            const data = await res.json().catch(() => ({}));
+            const dir = data?.directory || data?.worktree || data?.home;
+            if (typeof dir === "string" && dir.trim()) {
+              return { ok: true, directory: dir.trim() };
+            }
+          }
+        } catch {
+        }
+
+        return { ok: false, directory: null };
+      });
+
+      ipc.handleMod("mod:sharing:bind-session", async (_event, input) => {
+        const sessionId = typeof input?.sessionId === "string" ? input.sessionId.trim() : "";
+        const parsed = parseDirectConnectionInput(input?.url);
+        if (!sessionId || !parsed) return { ok: false };
+
+        const ms = config.get().sharing.multishef;
+        const matchedPeer =
+          (input?.peerId && ms.peers.find((p) => p.id === input.peerId)) ||
+          ms.peers.find((p) => p.url === parsed.url);
+
+        const nextHosts = {
+          ...(ms.sessionHosts || {}),
+          [sessionId]: {
+            peerId: matchedPeer?.id || (typeof input?.peerId === "string" ? input.peerId : null),
+            url: matchedPeer?.url || parsed.url,
+            name:
+              matchedPeer?.name ||
+              (typeof input?.name === "string" && input.name.trim()) ||
+              parsed.url.replace(/^https?:\/\//i, ""),
+            directory: typeof input?.directory === "string" && input.directory.trim() ? input.directory.trim() : null,
+            boundAt: Date.now()
+          }
+        };
+
+        const nextCfg = config.update({ sharing: { multishef: { sessionHosts: nextHosts } } });
+        ipc.broadcast("mod:config-changed", nextCfg);
+        const state = await broadcastState();
+        return { ok: true, state };
+      });
+
+      ipc.handleMod("mod:sharing:unbind-session", async (_event, sessionIdRaw) => {
+        const sessionId = typeof sessionIdRaw === "string" ? sessionIdRaw.trim() : "";
+        if (!sessionId) return { ok: false };
+        const currentHosts = { ...(config.get().sharing.multishef.sessionHosts || {}) };
+        if (!(sessionId in currentHosts)) return { ok: true };
+        delete currentHosts[sessionId];
+        const nextCfg = config.update({ sharing: { multishef: { sessionHosts: currentHosts } } });
+        ipc.broadcast("mod:config-changed", nextCfg);
+        const state = await broadcastState();
+        return { ok: true, state };
+      });
+    }
+  };
+}

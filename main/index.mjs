@@ -10,6 +10,7 @@ import { createUpdateControlPlugin } from "./plugins/update-control.mjs";
 import { createWindowIconPlugin } from "./plugins/window-icon.mjs";
 import { createDevtoolsControlPlugin } from "./plugins/devtools-control.mjs";
 import { createThemeSwitcherPlugin } from "./plugins/theme-switcher.mjs";
+import { createNetworkSharingPlugin } from "./plugins/network-sharing.mjs";
 import { createSettingsTabPlugin } from "./plugins/settings-tab.mjs";
 
 let initialized = false;
@@ -48,6 +49,7 @@ export async function bootstrap(env) {
   plugins.register(createWindowIconPlugin());
   plugins.register(createDevtoolsControlPlugin());
   plugins.register(createThemeSwitcherPlugin());
+  plugins.register(createNetworkSharingPlugin());
   plugins.register(createSettingsTabPlugin());
   await plugins.initAll();
 

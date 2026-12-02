@@ -3,6 +3,7 @@ import { BrowserWindow, ipcMain } from "electron";
 export function installIpcHooks() {
   const onInterceptors = new Map();
   const handleInterceptors = new Map();
+  const handleObservers = new Map();
 
   const originalOn = ipcMain.on.bind(ipcMain);
   const originalHandle = ipcMain.handle.bind(ipcMain);
@@ -17,6 +18,12 @@ export function installIpcHooks() {
     const list = handleInterceptors.get(channel) || [];
     list.push(fn);
     handleInterceptors.set(channel, list);
+  }
+
+  function observeHandle(channel, fn) {
+    const list = handleObservers.get(channel) || [];
+    list.push(fn);
+    handleObservers.set(channel, list);
   }
 
   ipcMain.on = function patchedIpcOn(channel, listener) {
@@ -53,7 +60,18 @@ export function installIpcHooks() {
           }
         }
       }
-      return listener(event, ...args);
+      const result = await listener(event, ...args);
+      const observers = handleObservers.get(channel);
+      if (observers && observers.length > 0) {
+        for (const observer of observers) {
+          try {
+            observer(result, event, ...args);
+          } catch (err) {
+            console.error(`[MultiToolMod] ipcMain.handle observer error on "${channel}":`, err);
+          }
+        }
+      }
+      return result;
     });
   };
 
@@ -75,6 +93,7 @@ export function installIpcHooks() {
   return {
     interceptOn,
     interceptHandle,
+    observeHandle,
     handleMod,
     broadcast
   };

@@ -942,3 +942,504 @@ html[data-mtm-header-wordmark="true"] [data-component="window-strip"] [data-comp
   min-width: 268px;
 }
 
+
+/* ============================================================================
+ * Sharing ("Общий доступ") — Network access & MultiShef (T3 Code UI reference)
+ * ============================================================================ */
+
+.mtm-btn-sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.mtm-btn-danger-outline {
+  color: #ef4444;
+  border-color: color-mix(in srgb, #ef4444 35%, var(--border));
+  background: color-mix(in srgb, #ef4444 8%, transparent);
+}
+
+.mtm-btn-danger-outline:hover:not(:disabled) {
+  background: color-mix(in srgb, #ef4444 16%, transparent);
+}
+
+.mtm-net-reachable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.mtm-net-reachable-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dotted color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.mtm-net-reachable-toggle:hover {
+  color: var(--foreground);
+  border-bottom-color: var(--foreground);
+}
+
+.mtm-net-reachable-url {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+}
+
+.mtm-net-reachable-action {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.mtm-net-endpoints {
+  border-top: 1px solid var(--border);
+}
+
+.mtm-net-endpoints[hidden] {
+  display: none;
+}
+
+.mtm-net-endpoint-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  min-height: 54px;
+}
+
+.mtm-net-endpoint-row + .mtm-net-endpoint-row {
+  border-top: 1px solid var(--border);
+}
+
+.mtm-net-endpoint-stack {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+}
+
+/* Left accent indicator on the default endpoint row (T3 Code reference) */
+.mtm-net-endpoint-default::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 9999px 9999px 0;
+  background: var(--deslop-green, #22c55e);
+}
+
+.mtm-net-endpoint-left {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.mtm-net-endpoint-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+.mtm-net-endpoint-url {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  line-height: 18px;
+  cursor: pointer;
+  text-align: left;
+  word-break: break-all;
+  transition: color 100ms ease;
+}
+
+.mtm-net-endpoint-url:hover {
+  color: var(--foreground);
+}
+
+.mtm-net-endpoint-url-muted {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.mtm-net-endpoint-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mtm-net-default-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--deslop-green, #22c55e);
+  border: 1px solid color-mix(in srgb, var(--deslop-green, #22c55e) 35%, transparent);
+  background: color-mix(in srgb, var(--deslop-green, #22c55e) 12%, transparent);
+  white-space: nowrap;
+}
+
+.mtm-net-creds {
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--background-base, transparent) 30%, transparent);
+}
+
+.mtm-net-creds-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mtm-net-port-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mtm-input {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--background-base, rgba(0, 0, 0, 0.2));
+  color: var(--foreground);
+  font: 400 13px / 18px var(--font-family-sans);
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+  transition: border-color 120ms ease;
+}
+
+.mtm-input:focus {
+  border-color: color-mix(in srgb, var(--foreground) 45%, var(--border));
+}
+
+.mtm-input-port {
+  width: 82px;
+  height: 28px;
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+}
+
+.mtm-token-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--deslop-primary-5, rgba(127, 127, 127, 0.08));
+  color: var(--muted-foreground);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* MultiShef peers list & form */
+.mtm-ms-body[hidden] {
+  display: none;
+}
+
+.mtm-ms-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--background-base, transparent) 38%, transparent);
+}
+
+.mtm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.mtm-field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.mtm-field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
+  .mtm-field-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mtm-status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.mtm-dot-online {
+  background: var(--deslop-green, #22c55e);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--deslop-green, #22c55e) 22%, transparent);
+}
+
+.mtm-dot-offline {
+  background: #ef4444;
+}
+
+.mtm-dot-warn {
+  background: #f59e0b;
+}
+
+.mtm-dot-unknown {
+  background: var(--muted-foreground);
+  opacity: 0.5;
+}
+
+/* MultiShef New Chat Target Picker (T3 Code "Run on" style) */
+.mtm-ms-picker-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.mtm-ms-picker-standalone {
+  margin-top: 6px;
+  padding: 0 12px;
+}
+
+.mtm-ms-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  max-width: 210px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--deslop-primary-60, var(--muted-foreground));
+  font: 500 12px / 16px var(--font-family-sans);
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.mtm-ms-picker-btn:hover,
+.mtm-ms-picker-open {
+  background: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.14)));
+  color: var(--foreground);
+}
+
+.mtm-ms-picker-remote {
+  color: var(--deslop-green, #22c55e);
+  background: color-mix(in srgb, var(--deslop-green, #22c55e) 12%, transparent);
+  border-color: color-mix(in srgb, var(--deslop-green, #22c55e) 32%, transparent);
+}
+
+.mtm-ms-picker-remote:hover {
+  background: color-mix(in srgb, var(--deslop-green, #22c55e) 18%, transparent);
+  color: var(--deslop-green, #22c55e);
+}
+
+.mtm-ms-picker-icon,
+.mtm-ms-picker-chevron {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.mtm-ms-picker-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Floating target popover */
+.mtm-ms-popover {
+  position: fixed;
+  z-index: 10060;
+  min-width: 256px;
+  max-width: 320px;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised-stronger-non-alpha, var(--background-base, #1d1d1d));
+  color: var(--foreground);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-family-sans);
+}
+
+.mtm-ms-popover-header {
+  padding: 5px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
+}
+
+.mtm-ms-popover-divider {
+  height: 1px;
+  margin: 4px 4px;
+  background: var(--border);
+}
+
+.mtm-ms-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: 400 13px / 18px var(--font-family-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms ease;
+}
+
+.mtm-ms-popover-item:hover {
+  background: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.16)));
+}
+
+.mtm-ms-popover-manage {
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+
+.mtm-ms-popover-manage:hover {
+  color: var(--foreground);
+}
+
+.mtm-ms-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.mtm-ms-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mtm-ms-item-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mtm-ms-item-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mtm-ms-kind-tag {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--deslop-primary-8, rgba(127, 127, 127, 0.14));
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.mtm-ms-item-sub {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mtm-ms-item-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--deslop-green, #22c55e);
+  flex-shrink: 0;
+}
+
+/* Subtle computer label under remote chat title in the sidebar (T3 Code reference) */
+.mtm-remote-session-link {
+  flex-wrap: wrap !important;
+  align-items: center !important;
+}
+
+.mtm-sidebar-host-row {
+  flex: 0 0 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-top: 2px;
+  color: var(--text-weak, var(--muted-foreground));
+  font-family: var(--font-family-sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 14px;
+  opacity: 0.78;
+}
+
+.mtm-sidebar-host-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.mtm-sidebar-host-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1,9 +1,85 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { app } from "electron";
 
 const APP_ID = "ai.gigatool.desktop";
 const CONFIG_FILENAME = "multitool-mod.json";
+const DEFAULT_DIRECT_PORT = 4096;
+
+function generateAccessToken() {
+  return crypto.randomBytes(24).toString("base64url");
+}
+
+function normalizePort(raw, fallback) {
+  const n = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? ""), 10);
+  if (Number.isInteger(n) && n >= 1024 && n <= 65535) return n;
+  return fallback;
+}
+
+function normalizeHttpsPort(raw, fallback = 443) {
+  const n = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? ""), 10);
+  if (Number.isInteger(n) && n >= 1 && n <= 65535) return n;
+  return fallback;
+}
+
+function normalizePeerUrl(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+    const u = new URL(withProto);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    u.hash = "";
+    u.search = "";
+    return u.toString().replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+function normalizePeers(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const url = normalizePeerUrl(item.url);
+    if (!url) continue;
+    const id = typeof item.id === "string" && item.id.trim() ? item.id.trim().slice(0, 64) : `peer_${crypto.randomBytes(6).toString("hex")}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const name = typeof item.name === "string" && item.name.trim() ? item.name.trim().slice(0, 80) : url.replace(/^https?:\/\//i, "");
+    const token = typeof item.token === "string" ? item.token.trim().slice(0, 512) : "";
+    const networkKind = typeof item.networkKind === "string" && item.networkKind.trim() ? item.networkKind.trim().slice(0, 32) : null;
+    const addedAt = typeof item.addedAt === "number" && Number.isFinite(item.addedAt) ? item.addedAt : Date.now();
+    out.push({ id, name, url, token, networkKind, addedAt });
+    if (out.length >= 32) break;
+  }
+  return out;
+}
+
+function normalizeSessionHosts(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const entries = [];
+  for (const [sessionId, item] of Object.entries(raw)) {
+    if (typeof sessionId !== "string" || !sessionId.trim() || !item || typeof item !== "object") continue;
+    const url = normalizePeerUrl(item.url);
+    if (!url) continue;
+    const peerId = typeof item.peerId === "string" && item.peerId.trim() ? item.peerId.trim().slice(0, 64) : null;
+    const name = typeof item.name === "string" && item.name.trim() ? item.name.trim().slice(0, 80) : url.replace(/^https?:\/\//i, "");
+    const directory = typeof item.directory === "string" && item.directory.trim() ? item.directory.trim().slice(0, 512) : null;
+    const boundAt = typeof item.boundAt === "number" && Number.isFinite(item.boundAt) ? item.boundAt : Date.now();
+    entries.push([sessionId.trim().slice(0, 128), { peerId, url, name, directory, boundAt }]);
+  }
+  entries.sort((a, b) => b[1].boundAt - a[1].boundAt);
+  const out = {};
+  for (const [id, val] of entries.slice(0, 500)) {
+    out[id] = val;
+  }
+  return out;
+}
 
 export const DEFAULT_CONFIG = Object.freeze({
   schemaVersion: 1,
@@ -44,6 +120,24 @@ export const DEFAULT_CONFIG = Object.freeze({
     miniToolbars: true,
     // Replace titlebar text with stylized SVG wordmark and move sidebar toggle into icon logo spot
     headerWordmark: true
+  },
+  sharing: {
+    networkAccess: {
+      // Direct LAN / Tailscale / NetBird network exposure (bypasses cloud relay server)
+      enabled: false,
+      port: DEFAULT_DIRECT_PORT,
+      defaultEndpointId: null,
+      accessToken: "",
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443
+    },
+    multishef: {
+      // Connect directly to MultiTool instances on other computers using Shef strategies
+      enabled: false,
+      defaultTargetId: "local",
+      peers: [],
+      sessionHosts: {}
+    }
   }
 });
 
@@ -93,6 +187,27 @@ function normalizeConfig(raw) {
   if (typeof a.headerWordmark === "boolean") {
     base.appearance.headerWordmark = a.headerWordmark;
   }
+
+  const s = raw.sharing && typeof raw.sharing === "object" ? raw.sharing : {};
+  const na = s.networkAccess && typeof s.networkAccess === "object" ? s.networkAccess : {};
+  base.sharing.networkAccess.enabled = na.enabled === true;
+  base.sharing.networkAccess.port = normalizePort(na.port, DEFAULT_DIRECT_PORT);
+  base.sharing.networkAccess.defaultEndpointId =
+    typeof na.defaultEndpointId === "string" && na.defaultEndpointId.trim() ? na.defaultEndpointId.trim() : null;
+  base.sharing.networkAccess.accessToken =
+    typeof na.accessToken === "string" && na.accessToken.trim().length >= 16
+      ? na.accessToken.trim().slice(0, 256)
+      : generateAccessToken();
+  base.sharing.networkAccess.tailscaleServeEnabled = na.tailscaleServeEnabled === true;
+  base.sharing.networkAccess.tailscaleServePort = normalizeHttpsPort(na.tailscaleServePort, 443);
+
+  const ms = s.multishef && typeof s.multishef === "object" ? s.multishef : {};
+  base.sharing.multishef.enabled = ms.enabled === true;
+  base.sharing.multishef.peers = normalizePeers(ms.peers);
+  base.sharing.multishef.sessionHosts = normalizeSessionHosts(ms.sessionHosts);
+  const targetId = typeof ms.defaultTargetId === "string" && ms.defaultTargetId.trim() ? ms.defaultTargetId.trim() : "local";
+  base.sharing.multishef.defaultTargetId =
+    targetId === "local" || base.sharing.multishef.peers.some((p) => p.id === targetId) ? targetId : "local";
   return base;
 }
 
@@ -120,13 +235,16 @@ export function createConfigStore() {
       if (fs.existsSync(configPath)) {
         const raw = JSON.parse(fs.readFileSync(configPath, "utf8"));
         state = normalizeConfig(raw);
+        if (!raw?.sharing?.networkAccess?.accessToken) {
+          save();
+        }
       } else {
-        state = cloneDefaults();
+        state = normalizeConfig(cloneDefaults());
         save();
       }
     } catch (err) {
       console.warn("[MultiToolMod] Failed to read config, using defaults:", err?.message || err);
-      state = cloneDefaults();
+      state = normalizeConfig(cloneDefaults());
     }
     return get();
   }
@@ -170,6 +288,20 @@ export function createConfigStore() {
       appearance: {
         ...state.appearance,
         ...(patch?.appearance && typeof patch.appearance === "object" ? patch.appearance : {})
+      },
+      sharing: {
+        networkAccess: {
+          ...state.sharing.networkAccess,
+          ...(patch?.sharing?.networkAccess && typeof patch.sharing.networkAccess === "object"
+            ? patch.sharing.networkAccess
+            : {})
+        },
+        multishef: {
+          ...state.sharing.multishef,
+          ...(patch?.sharing?.multishef && typeof patch.sharing.multishef === "object"
+            ? patch.sharing.multishef
+            : {})
+        }
       }
     });
     state = next;

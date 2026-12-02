@@ -36,6 +36,25 @@ const modApi = {
     const handler = (_event, state) => cb(state);
     ipcRenderer.on("mod:window-icon-state", handler);
     return () => ipcRenderer.removeListener("mod:window-icon-state", handler);
+  },
+  getSharingState: () => ipcRenderer.invoke("mod:sharing:get-state"),
+  refreshSharingEndpoints: () => ipcRenderer.invoke("mod:sharing:refresh-endpoints"),
+  setNetworkAccess: (patch) => ipcRenderer.invoke("mod:sharing:set-network-access", patch),
+  regenerateSharingToken: () => ipcRenderer.invoke("mod:sharing:regenerate-token"),
+  setTailscaleServe: (input) => ipcRenderer.invoke("mod:sharing:tailscale-serve", input),
+  setMultishef: (patch) => ipcRenderer.invoke("mod:sharing:set-multishef", patch),
+  probeSharingPeer: (input) => ipcRenderer.invoke("mod:sharing:probe-peer", input),
+  probeAllSharingPeers: () => ipcRenderer.invoke("mod:sharing:probe-all-peers"),
+  addSharingPeer: (input) => ipcRenderer.invoke("mod:sharing:add-peer", input),
+  updateSharingPeer: (input) => ipcRenderer.invoke("mod:sharing:update-peer", input),
+  removeSharingPeer: (peerId) => ipcRenderer.invoke("mod:sharing:remove-peer", peerId),
+  allocRemoteChatDir: (input) => ipcRenderer.invoke("mod:sharing:alloc-remote-chat-dir", input),
+  bindSessionHost: (input) => ipcRenderer.invoke("mod:sharing:bind-session", input),
+  unbindSessionHost: (sessionId) => ipcRenderer.invoke("mod:sharing:unbind-session", sessionId),
+  onSharingState: (cb) => {
+    const handler = (_event, state) => cb(state);
+    ipcRenderer.on("mod:sharing-state", handler);
+    return () => ipcRenderer.removeListener("mod:sharing-state", handler);
   }
 };
 
