@@ -116,9 +116,10 @@ function tailscaleBinaryCandidates() {
     return [
       path.join(process.env.ProgramFiles || "C:\\Program Files", "Tailscale", "tailscale.exe"),
       path.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Tailscale", "tailscale.exe"),
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Tailscale", "tailscale.exe") : null,
       "tailscale.exe",
       "tailscale"
-    ];
+    ].filter(Boolean);
   }
   if (process.platform === "darwin") {
     return ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "tailscale"];
@@ -131,12 +132,13 @@ function netbirdBinaryCandidates() {
     return [
       path.join(process.env.ProgramFiles || "C:\\Program Files", "NetBird", "netbird.exe"),
       path.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "NetBird", "netbird.exe"),
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "NetBird", "netbird.exe") : null,
       "netbird.exe",
       "netbird"
-    ];
+    ].filter(Boolean);
   }
   if (process.platform === "darwin") {
-    return ["/usr/local/bin/netbird", "/opt/homebrew/bin/netbird", "netbird"];
+    return ["/usr/local/bin/netbird", "/opt/homebrew/bin/netbird", "/Applications/NetBird.app/Contents/MacOS/netbird", "netbird"];
   }
   return ["/usr/bin/netbird", "/usr/local/bin/netbird", "netbird"];
 }
@@ -169,9 +171,10 @@ function runCli(candidates, args, timeoutMs = CLI_TIMEOUT_MS) {
       },
       (err, stdout, stderr) => {
         if (err) {
+          const isMissing = err.code === "ENOENT" || err.errno === -4058 || err.errno === -2;
           resolve({
             ok: false,
-            notFound: err.code === "ENOENT",
+            notFound: isMissing,
             code: err.code,
             stdout: String(stdout || ""),
             stderr: String(stderr || err.message || "")

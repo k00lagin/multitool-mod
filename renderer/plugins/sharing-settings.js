@@ -139,7 +139,7 @@ export function createSharingSettingsSection() {
         }
       };
 
-      let endpointsExpanded = true;
+      let endpointsExpanded = false;
       let busyNetwork = false;
       let busyTailscale = false;
       let busyRefreshing = false;
@@ -463,7 +463,7 @@ export function createSharingSettingsSection() {
             );
           }
 
-          // Tailscale HTTPS row (always visible when Network Access is ON, exact T3 Code UX)
+          // Tailscale HTTPS row: only shown if Tailscale is installed on this PC (matching t3code detection)
           if (tsHttpsEp) {
             endpointsListEl.appendChild(
               renderEndpointRow(tsHttpsEp, {
@@ -471,7 +471,7 @@ export function createSharingSettingsSection() {
                 tailscaleServe: true
               })
             );
-          } else {
+          } else if (na.tailscale?.installed) {
             const tsRow = document.createElement("div");
             tsRow.className = "mtm-net-endpoint-row mtm-net-endpoint-stack";
             const tsTitle = document.createElement("div");
@@ -493,9 +493,9 @@ export function createSharingSettingsSection() {
             endpointsListEl.appendChild(tsRow);
           }
 
-          // NetBird status hint row when NetBird isn't already listed among endpoints
+          // NetBird status hint row: only shown if NetBird is installed on this PC and not already listed
           const hasNetbirdEndpoint = endpoints.some((e) => e.kind === "netbird");
-          if (!hasNetbirdEndpoint) {
+          if (!hasNetbirdEndpoint && na.netbird?.installed) {
             const nbRow = document.createElement("div");
             nbRow.className = "mtm-net-endpoint-row mtm-net-endpoint-stack";
             const nbTitle = document.createElement("div");
@@ -503,15 +503,10 @@ export function createSharingSettingsSection() {
             nbTitle.textContent = "NetBird";
             const nbDesc = document.createElement("p");
             nbDesc.className = "mtm-row-desc";
-            nbDesc.textContent = na.netbird?.installed
-              ? t(
-                  "Подключите NetBird, чтобы автоматически публиковать IP и DNS-адрес в сети NetBird.",
-                  "Connect NetBird to advertise your NetBird IP and DNS address automatically."
-                )
-              : t(
-                  "Установите и запустите NetBird, чтобы публиковать адрес в частной сети NetBird.",
-                  "Start NetBird to advertise an address on your NetBird mesh network."
-                );
+            nbDesc.textContent = t(
+              "Подключите NetBird, чтобы автоматически публиковать IP и DNS-адрес в сети NetBird.",
+              "Connect NetBird to advertise your NetBird IP and DNS address automatically."
+            );
             nbRow.appendChild(nbTitle);
             nbRow.appendChild(nbDesc);
             endpointsListEl.appendChild(nbRow);
@@ -946,7 +941,7 @@ export function createSharingSettingsSection() {
         try {
           const next = await api.setNetworkAccess({ enabled: nextEnabled });
           if (next) state = next;
-          if (nextEnabled) endpointsExpanded = true;
+          if (!nextEnabled) endpointsExpanded = false;
         } catch (err) {
           localNetError = err?.message || String(err);
         } finally {
