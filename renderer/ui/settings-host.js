@@ -50,11 +50,14 @@ function renderModSettings(container) {
   container.dataset.mtmMounted = "true";
 
   const lang = getLang();
-  const root = document.createElement("div");
-  root.className = "mtm-root no-scrollbar";
+  // Mount directly on container (which is `[data-slot="tabs-content"] > div:first-child`)
+  // so DialogSettings's native scroll / `data-stuck` / panel-bar hairline tracking works seamlessly
+  // without nested scroll containers or double padding.
+  container.classList.add("mtm-root", "no-scrollbar");
+  container.classList.remove("h-full");
 
   const header = document.createElement("div");
-  header.className = "mtm-header";
+  header.className = "mtm-header sticky top-0";
   header.innerHTML = `
     <div class="mtm-header-inner">
       <div class="mtm-title-row">
@@ -73,12 +76,31 @@ function renderModSettings(container) {
   const content = document.createElement("div");
   content.className = "mtm-content";
 
-  root.appendChild(header);
-  root.appendChild(content);
+  container.textContent = "";
+  container.appendChild(header);
+  container.appendChild(content);
 
-  root.addEventListener("scroll", () => {
-    header.classList.toggle("mtm-separated", root.scrollTop > 0);
-  });
+  // In MultiTool v1.0.20261202+, place the version badge directly in the native
+  // settings panel title bar next to "Мод" (shown only while the Mod tab is active).
+  let panelBarBadge = null;
+  const panelBarTitleGroup = container
+    .closest('[data-slot="settings-panel"]')
+    ?.querySelector('[data-slot="settings-panel-bar"] > div:first-child');
+  if (panelBarTitleGroup) {
+    panelBarBadge = panelBarTitleGroup.querySelector(".mtm-panel-bar-badge");
+    if (!panelBarBadge) {
+      panelBarBadge = document.createElement("span");
+      panelBarBadge.className = "mtm-badge mtm-panel-bar-badge";
+      panelBarBadge.setAttribute("data-mtm-version", "");
+      panelBarBadge.textContent = "MultiToolMod";
+      panelBarTitleGroup.appendChild(panelBarBadge);
+    }
+  }
+
+  const onScroll = () => {
+    header.classList.toggle("mtm-separated", container.scrollTop > 0);
+  };
+  container.addEventListener("scroll", onScroll);
 
   // Match SettingsDocs horizontal wheel scrolling when tabs overflow
   tabStrip.addEventListener(
@@ -91,10 +113,15 @@ function renderModSettings(container) {
     { passive: false }
   );
 
-  container.textContent = "";
-  container.appendChild(root);
-
-  const cleanups = [];
+  const cleanups = [
+    () => container.removeEventListener("scroll", onScroll),
+    () => {
+      if (panelBarBadge) {
+        panelBarBadge.remove();
+        panelBarBadge = null;
+      }
+    }
+  ];
   const allSections = [
     ...registeredSections,
     createModStatusSectionDescriptor(header)
@@ -125,7 +152,8 @@ function renderModSettings(container) {
       tabBtn.setAttribute("role", "tab");
       tabBtn.setAttribute("data-component", "button");
       tabBtn.setAttribute("data-variant", "ghost");
-      tabBtn.setAttribute("data-size", "sm");
+      tabBtn.setAttribute("data-size", "small");
+      tabBtn.setAttribute("data-settings-native", "");
       tabBtn.setAttribute("data-mtm-tab-id", tabId);
       tabBtn.setAttribute("aria-controls", panel.id);
       tabBtn.setAttribute("aria-selected", "false");
@@ -171,11 +199,15 @@ function renderModSettings(container) {
 
   function scrollChipIntoView(chip) {
     if (!tabStrip || !chip) return;
+    if (tabStrip.scrollWidth <= tabStrip.clientWidth) {
+      if (tabStrip.scrollLeft !== 0) tabStrip.scrollLeft = 0;
+      return;
+    }
     const pad = parseFloat(getComputedStyle(tabStrip).paddingLeft) || 0;
     const left = chip.offsetLeft - pad;
     const right = chip.offsetLeft + chip.offsetWidth + pad;
     if (left < tabStrip.scrollLeft) {
-      tabStrip.scrollTo({ left });
+      tabStrip.scrollTo({ left: Math.max(0, left) });
     } else if (right > tabStrip.scrollLeft + tabStrip.clientWidth) {
       tabStrip.scrollTo({ left: right - tabStrip.clientWidth });
     }
@@ -207,8 +239,9 @@ function renderModSettings(container) {
       }
     }
 
-    root.scrollTop = 0;
+    container.scrollTop = 0;
     header.classList.remove("mtm-separated");
+    header.removeAttribute("data-stuck");
     scrollChipIntoView(target.button);
     if (focus) {
       target.button.focus();
@@ -299,8 +332,10 @@ function createModStatusSection(lang, header) {
   const renderInfo = (info) => {
     card.textContent = "";
     if (info?.version) {
-      const badge = header.querySelector("[data-mtm-version]");
-      if (badge) badge.textContent = `MultiToolMod v${info.version}`;
+      const dialogRoot = header.closest(".settings-dialog") || header;
+      for (const badge of dialogRoot.querySelectorAll("[data-mtm-version]")) {
+        badge.textContent = `MultiToolMod v${info.version}`;
+      }
     }
 
     const plugins = info?.plugins || [];
@@ -386,14 +421,22 @@ function tryInstallDomFallback(dialogEl) {
 
     const panel = document.createElement("div");
     panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("data-slot", "tabs-content");
     panel.setAttribute("data-settings-tab", "mod");
-    panel.setAttribute("data-mod-settings-root", "true");
-    panel.className = "no-scrollbar h-full";
+    panel.className = "no-scrollbar";
     panel.hidden = true;
 
+    const mountRoot = document.createElement("div");
+    mountRoot.setAttribute("data-mod-settings-root", "true");
+    mountRoot.className = "mtm-root no-scrollbar";
+    panel.appendChild(mountRoot);
+
+    const panelHost = dialogEl.querySelector('[data-slot="settings-panel"]') || dialogEl;
     diagnosticsTrigger.parentElement?.appendChild(trigger);
-    dialogEl.appendChild(panel);
-    renderModSettings(panel);
+    panelHost.appendChild(panel);
+    renderModSettings(mountRoot);
+
+    const panelBarTitle = dialogEl.querySelector('[data-slot="settings-panel-bar"] span.truncate');
 
     trigger.addEventListener("click", () => {
       for (const tab of tabList.querySelectorAll('[role="tab"]')) {
@@ -401,8 +444,12 @@ function tryInstallDomFallback(dialogEl) {
         tab.removeAttribute("data-selected");
       }
       trigger.setAttribute("data-selected", "");
+      panel.setAttribute("data-selected", "");
       for (const p of dialogEl.querySelectorAll("[data-settings-tab]")) {
         p.hidden = p !== panel;
+      }
+      if (panelBarTitle) {
+        panelBarTitle.textContent = lang === "en" ? "Mod" : "Мод";
       }
     });
 
@@ -411,6 +458,7 @@ function tryInstallDomFallback(dialogEl) {
       if (clicked && clicked !== trigger) {
         trigger.setAttribute("aria-selected", "false");
         trigger.removeAttribute("data-selected");
+        panel.removeAttribute("data-selected");
         panel.hidden = true;
       }
     });

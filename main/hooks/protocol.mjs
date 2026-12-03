@@ -120,17 +120,23 @@ export function installProtocolHooks({ modRoot }) {
       for (const patch of matchingPatches) {
         try {
           const result = patch.transform(code, { pathname: url.pathname });
+          if (result?.skipped) {
+            continue;
+          }
           const applied = Boolean(result?.applied);
-          patchResults.set(patch.id, {
-            matched: true,
-            applied,
-            pathname: url.pathname,
-            note: result?.note || null
-          });
+          const prev = patchResults.get(patch.id);
+          if (applied || !prev?.applied) {
+            patchResults.set(patch.id, {
+              matched: true,
+              applied,
+              pathname: url.pathname,
+              note: result?.note || null
+            });
+          }
           if (applied && typeof result.code === "string") {
             code = result.code;
             anyModified = true;
-          } else {
+          } else if (!prev?.applied) {
             console.warn(`[MultiToolMod] Patch "${patch.id}" matched ${url.pathname} but did not apply: ${result?.note || "anchor not found"}`);
           }
         } catch (err) {

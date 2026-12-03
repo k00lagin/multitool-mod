@@ -10,6 +10,10 @@ function escapeRegExp(str) {
 }
 
 export function transformThemeBundle(code) {
+  if (!code.includes("DEFAULT_THEME_ID")) {
+    return { applied: false, skipped: true, code, note: "Not main theme bundle" };
+  }
+
   let patched = code;
   const missing = [];
 
@@ -61,8 +65,14 @@ export function transformThemeBundle(code) {
     `    const extra = [];\n` +
     `    if (bg) extra.push("--deslop-background: " + bg + ";");\n` +
     `    if (surf) extra.push("--deslop-surface: " + surf + ";");\n` +
-    `    if (el1) extra.push("--deslop-elevation-1: " + el1 + ";");\n` +
-    `    if (el2) extra.push("--deslop-elevation-2: " + el2 + ";");\n` +
+    `    if (el1) {\n` +
+    `      extra.push("--deslop-elevation-1: " + el1 + ";");\n` +
+    `      extra.push("--surface-card-base: " + el1 + ";");\n` +
+    `    }\n` +
+    `    if (el2) {\n` +
+    `      extra.push("--deslop-elevation-2: " + el2 + ";");\n` +
+    `      extra.push("--surface-card-stronger: " + el2 + ";");\n` +
+    `    }\n` +
     `    if (ink) extra.push("--deslop-primary: " + ink + ";");\n` +
     `    if (extra.length) css += "\\n  " + extra.join("\\n  ");\n` +
     `  }\n` +

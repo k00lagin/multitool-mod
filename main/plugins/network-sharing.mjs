@@ -120,6 +120,10 @@ function sendJson(req, res, statusCode, payload) {
  *   that belong to another computer.
  */
 export function transformIndexServerBridge(code) {
+  if (!code.includes("createMemoryHistory")) {
+    return { applied: false, skipped: true, code, note: "Not main app bundle" };
+  }
+
   let patched = code;
   const notes = [];
 

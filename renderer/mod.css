@@ -22,7 +22,7 @@
   z-index: 10;
   margin: 0 -16px;
   padding: 0 16px;
-  background: var(--surface-raised-stronger-non-alpha, var(--background-base, #151515));
+  background: var(--surface-raised-base, var(--surface-raised-stronger-non-alpha, var(--background-base, #151515)));
   border-bottom: 1px solid transparent;
   transition: border-color 150ms ease;
 }
@@ -34,8 +34,9 @@
   }
 }
 
-.mtm-header.mtm-separated {
-  border-bottom-color: var(--border);
+.mtm-header.mtm-separated,
+.mtm-header[data-stuck] {
+  border-bottom-color: var(--border-weak-base, var(--border));
 }
 
 .mtm-header-inner {
@@ -60,16 +61,61 @@
   align-items: center;
   gap: 4px;
   overflow-x: auto;
-  -webkit-mask-image: linear-gradient(to right, transparent, black 16px, black calc(100% - 16px), transparent);
-  mask-image: linear-gradient(to right, transparent, black 16px, black calc(100% - 16px), transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, black 14px, black calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to right, transparent, black 14px, black calc(100% - 14px), transparent);
 }
 
 @media (min-width: 640px) {
   .mtm-tabs {
     margin: 0 -40px;
     padding: 0 40px;
-    -webkit-mask-image: linear-gradient(to right, transparent, black 40px, black calc(100% - 40px), transparent);
-    mask-image: linear-gradient(to right, transparent, black 40px, black calc(100% - 40px), transparent);
+  }
+}
+
+/* Adapt seamlessly to MultiTool v1.0.20261202+ redesigned Settings panel (matches SettingsDocs) */
+.settings-dialog [data-slot="settings-panel"] [data-settings-tab="mod"] .mtm-header.sticky.top-0 {
+  margin-top: -40px;
+}
+
+.settings-dialog [data-slot="settings-panel"] [data-settings-tab="mod"] .mtm-header.sticky.top-0 > .mtm-header-inner {
+  padding-top: 2px !important;
+  padding-bottom: 12px !important;
+  gap: 0;
+}
+
+.settings-dialog [data-slot="settings-panel"] [data-settings-tab="mod"] .mtm-title-row {
+  display: none;
+}
+
+.settings-dialog [data-slot="settings-panel"] [data-settings-tab="mod"] .mtm-tabs {
+  margin: 0 -80px;
+  padding: 0 80px;
+}
+
+.settings-dialog [data-slot="settings-panel-bar"] .mtm-panel-bar-badge {
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+
+.settings-dialog [data-slot="settings-panel"]:not(:has([data-settings-tab="mod"][data-selected])) .mtm-panel-bar-badge {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .settings-dialog[data-component="tabs"] [data-slot="tabs-content"][data-settings-tab="mod"] > div[data-mod-settings-root] {
+    padding: 20px 16px 40px !important;
+  }
+
+  .settings-dialog[data-component="tabs"] [data-slot="tabs-content"][data-settings-tab="mod"] .mtm-header.sticky.top-0 {
+    top: -20px !important;
+    margin-top: -20px;
+    margin-inline: -16px !important;
+    padding-inline: 16px !important;
+  }
+
+  .settings-dialog [data-slot="settings-panel"] [data-settings-tab="mod"] .mtm-tabs {
+    margin: 0 -16px;
+    padding: 0 16px;
   }
 }
 
@@ -115,14 +161,15 @@
   display: flex;
   flex-direction: column;
   gap: 28px;
-  padding-top: 15px;
+  padding-top: 20px;
+  width: 100%;
   max-width: 720px;
 }
 
 .mtm-tabpanel {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 32px;
 }
 
 .mtm-tabpanel[hidden] {
@@ -133,21 +180,28 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
+}
+
+.mtm-section > .mtm-card + .mtm-card,
+.mtm-section > .mtm-banner + .mtm-card,
+.mtm-section > .mtm-card + .mtm-banner {
+  margin-top: 12px;
 }
 
 .mtm-section-heading {
   margin: 0;
-  padding-bottom: 2px;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-  color: var(--deslop-primary-40, var(--muted-foreground));
+  padding-bottom: 12px;
+  padding-left: 16px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--deslop-primary, var(--foreground));
 }
 
 .mtm-card {
   border-radius: 16px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-weaker-base, var(--border));
   background: var(--deslop-primary-5, var(--card));
   overflow: hidden;
 }
@@ -163,7 +217,7 @@
 
 .mtm-row + .mtm-row,
 .mtm-divider {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-weaker-base, var(--border));
 }
 
 .mtm-row-main {
@@ -790,11 +844,11 @@ html[data-mtm-mini-toolbars="true"] [data-mtm-mini-footer="true"] {
   border-top: 0 !important;
 }
 
-html[data-mtm-mini-toolbars="true"] [data-mtm-mini-footer="true"] > [data-slot="fluid-hover-highlight"] {
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-footer="true"] > :is([data-slot="fluid-hover-highlight"], [data-slot="sidebar-section-highlight"]) {
   display: none !important;
 }
 
-html[data-mtm-mini-toolbars="true"] [data-mtm-mini-footer="true"] > :not([data-mtm-mini-settings-wrap="true"]):not([data-mtm-mini-btn]):not([data-slot="fluid-hover-highlight"]) {
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-footer="true"] > :not([data-mtm-mini-settings-wrap="true"]):not([data-mtm-mini-btn]):not([data-slot="fluid-hover-highlight"]):not([data-slot="sidebar-section-highlight"]) {
   flex: 1 0 100%;
   order: 0;
 }

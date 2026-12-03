@@ -26,7 +26,7 @@ export function createSettingsTabPlugin() {
           let patched = code;
           const missing = [];
 
-          // 1) Register tab display name for built-in Settings search results
+          // 1) Register tab display name for built-in Settings search results & panel header
           const tabNameRe = /(diagnostics:\s*language\.t\("settings\.tab\.diagnostics"\))/;
           if (tabNameRe.test(patched)) {
             patched = patched.replace(
@@ -35,6 +35,12 @@ export function createSettingsTabPlugin() {
             );
           } else {
             missing.push("tabName");
+          }
+
+          // 1b) Register tab icon for the Settings panel top bar (introduced in v1.0.20261202)
+          const tabIconRe = /(const\s+tabIcon\s*=\s*\([^)]*\)\s*=>\s*\(\{[\s\S]*?diagnostics:\s*"status")/;
+          if (tabIconRe.test(patched)) {
+            patched = patched.replace(tabIconRe, `$1,\n    mod: "wrench"`);
           }
 
           // 2) Add native Tabs.Trigger right after the "diagnostics" tab trigger
@@ -55,16 +61,15 @@ export function createSettingsTabPlugin() {
                   }), memo(() => language.locale?.() === "en" ? "Mod" : "Мод")];
                 }
               }), null);`;
-            patched = patched.replace(triggerRe, `$1${modTrigger}`);
+            patched = patched.replace(triggerRe, (full) => `${full}${modTrigger}`);
           } else {
             missing.push("Tabs.Trigger");
           }
 
-          // 3) Add native Tabs.Content right after the "diagnostics" Tabs.Content
-          const contentRe =
-            /(createComponent\(Tabs\.Content,\s*\{\s*value:\s*"diagnostics",\s*"data-settings-tab":\s*"diagnostics",[\s\S]*?createComponent\(SettingsDiagnostics,\s*\{\}\);[\s\S]*?\}\)\s*\])/;
-          if (contentRe.test(patched)) {
-            const modContent = `, createComponent(Tabs.Content, {
+          // 3) Add native Tabs.Content right after the "diagnostics" Tabs.Content.
+          //    Supports both the v1.0.20261202 settings-panel insert(_el$XX, Tabs.Content, null)
+          //    layout and the legacy direct array layout.
+          const modContentExpr = `createComponent(Tabs.Content, {
             value: "mod",
             "data-settings-tab": "mod",
             "class": "no-scrollbar",
@@ -74,12 +79,23 @@ export function createSettingsTabPlugin() {
             get children() {
               const container = document.createElement("div");
               container.setAttribute("data-mod-settings-root", "true");
-              container.className = "h-full";
+              container.className = "mtm-root no-scrollbar";
               queueMicrotask(() => window.__multitoolModMountSettings?.(container));
               return container;
             }
-          })]`;
-            patched = patched.replace(contentRe, (full) => full.slice(0, -1) + modContent);
+          })`;
+
+          const panelInsertRe =
+            /(insert\((_el\$\d+),\s*createComponent\(Tabs\.Content,\s*\{\s*value:\s*"diagnostics",\s*"data-settings-tab":\s*"diagnostics",[\s\S]*?createComponent\(SettingsDiagnostics,\s*\{\}\);[\s\S]*?\}\),\s*null\);)/;
+          const legacyArrayRe =
+            /(createComponent\(Tabs\.Content,\s*\{\s*value:\s*"diagnostics",\s*"data-settings-tab":\s*"diagnostics",[\s\S]*?createComponent\(SettingsDiagnostics,\s*\{\}\);[\s\S]*?\}\)\s*\])/;
+
+          const panelInsertMatch = patched.match(panelInsertRe);
+          if (panelInsertMatch) {
+            const panelVar = panelInsertMatch[2];
+            patched = patched.replace(panelInsertRe, (full) => `${full}\n            insert(${panelVar}, ${modContentExpr}, null);`);
+          } else if (legacyArrayRe.test(patched)) {
+            patched = patched.replace(legacyArrayRe, (full) => `${full.slice(0, -1)}, ${modContentExpr}]`);
           } else {
             missing.push("Tabs.Content");
           }
