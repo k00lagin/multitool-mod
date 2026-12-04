@@ -1,9 +1,13 @@
+import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { app, shell } from "electron";
+import { extractChangelogFromInstaller, readReleaseNotesFromAsar } from "../network/installer-changelog.mjs";
 
 const FEED_BASE_TEMPLATE = "https://obs.ru-moscow-1.hc.sbercloud.ru/d-ssdev-crowd/function_descriptions/gigatool-electron";
 const RELEASE_NOTES_URL = "https://multitool.works/release-notes.json";
+const CHANGELOG_CACHE_FILENAME = "multitool-mod-changelog-cache.json";
+const MAX_CACHED_RELEASES = 15;
 const STARTUP_CHECK_DELAY_MS = 7_000;
 const PERIODIC_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1_000;
 
@@ -60,6 +64,7 @@ export function parseLatestYml(text) {
     minSupportedVersion: null,
     stagingPercentage: null,
     path: null,
+    sha512: null,
     size: null,
     releaseNotes: null
   };
@@ -96,6 +101,8 @@ export function parseLatestYml(text) {
       if (/^\s+/.test(rawLine)) {
         const urlMatch = /^\s*-?\s*url:\s*(.+)$/.exec(rawLine);
         if (urlMatch && !out.path) out.path = unquoteYaml(urlMatch[1]);
+        const shaMatch = /^\s*sha512:\s*(.+)$/.exec(rawLine);
+        if (shaMatch && !out.sha512) out.sha512 = unquoteYaml(shaMatch[1]);
         const sizeMatch = /^\s*size:\s*(\d+)\s*$/.exec(rawLine);
         if (sizeMatch && out.size === null) out.size = Number(sizeMatch[1]);
         continue;
@@ -127,6 +134,8 @@ export function parseLatestYml(text) {
     else if (key === "stagingPercentage") {
       const n = Number(unquoteYaml(rest));
       if (Number.isFinite(n)) out.stagingPercentage = n;
+    } else if (key === "sha512" && !out.sha512) {
+      out.sha512 = unquoteYaml(rest) || null;
     } else if (key === "path" && !out.path) {
       out.path = unquoteYaml(rest);
     }
@@ -139,46 +148,159 @@ export function parseLatestYml(text) {
   return out;
 }
 
-function extractReleaseNotesForUpdate(doc, currentVersion, latestVersion) {
+export function normalizeReleaseNotesDoc(doc) {
+  if (Array.isArray(doc)) {
+    return doc
+      .filter((r) => r && typeof r === "object" && typeof r.version === "string" && r.version)
+      .map((r) => ({
+        tag: String(r.tag || `v${r.version}`),
+        version: stripLeadingV(r.version),
+        title: String(r.title || r.tag || `v${r.version}`),
+        date: typeof r.date === "string" ? r.date : null,
+        items: Array.isArray(r.items)
+          ? r.items
+              .filter((item) => item && typeof item.title === "string" && item.title.trim())
+              .map((item) => ({
+                title: item.title.trim(),
+                description:
+                  typeof item.description === "string" && item.description.trim() ? item.description.trim() : null
+              }))
+          : []
+      }));
+  }
+
   const releases = Array.isArray(doc?.releases) ? doc.releases : [];
-  if (releases.length === 0) return { entries: [], matchedExact: false };
-
-  const normalizeEntry = (r) => {
-    const items = [];
-    for (const block of Array.isArray(r.highlights) ? r.highlights : []) {
-      if (block?.helpOnly) continue;
-      for (const item of Array.isArray(block?.items) ? block.items : []) {
-        if (!item?.title) continue;
-        items.push({
-          title: String(item.title),
-          description: typeof item.description === "string" ? item.description : null
-        });
+  return releases
+    .map((r) => {
+      const items = [];
+      for (const block of Array.isArray(r?.highlights) ? r.highlights : []) {
+        if (block?.helpOnly) continue;
+        for (const item of Array.isArray(block?.items) ? block.items : []) {
+          if (!item?.title) continue;
+          const title = String(item.title).trim();
+          if (!title) continue;
+          items.push({
+            title,
+            description:
+              typeof item.description === "string" && item.description.trim() ? item.description.trim() : null
+          });
+        }
       }
-    }
-    return {
-      tag: String(r.tag || ""),
-      version: stripLeadingV(r.tag || ""),
-      title: String(r.title || r.tag || ""),
-      date: typeof r.date === "string" ? r.date : null,
-      items
-    };
-  };
+      return {
+        tag: String(r?.tag || ""),
+        version: stripLeadingV(r?.tag || ""),
+        title: String(r?.title || r?.tag || ""),
+        date: typeof r?.date === "string" ? r.date : null,
+        items
+      };
+    })
+    .filter((r) => r.version);
+}
 
-  const normalized = releases.map(normalizeEntry).filter((r) => r.version && r.items.length > 0);
-  const newer = normalized.filter(
-    (r) =>
-      compareVersions(r.version, currentVersion) > 0 &&
-      (!latestVersion || compareVersions(r.version, latestVersion) <= 0)
-  );
+export function selectChangelogEntries(normalizedReleases, currentVersion, latestVersion, hasUpdate) {
+  const list = Array.isArray(normalizedReleases) ? normalizedReleases : [];
+  const withItems = list.filter((r) => r.version && Array.isArray(r.items) && r.items.length > 0);
   const matchedExact = Boolean(
-    latestVersion && normalized.some((r) => compareVersions(r.version, latestVersion) === 0)
+    latestVersion && withItems.some((r) => compareVersions(r.version, latestVersion) === 0)
   );
 
-  if (newer.length > 0) {
+  if (hasUpdate) {
+    const newer = withItems.filter(
+      (r) =>
+        compareVersions(r.version, currentVersion) > 0 &&
+        (!latestVersion || compareVersions(r.version, latestVersion) <= 0)
+    );
     return { entries: newer.slice(0, 5), matchedExact };
   }
-  // Fallback: include the latest published release note entry so the user can see recent changelog context
-  return { entries: normalized.slice(0, 1), matchedExact: false };
+
+  const currentMatch = withItems.filter((r) => compareVersions(r.version, currentVersion) === 0);
+  if (currentMatch.length > 0) {
+    return { entries: currentMatch.slice(0, 1), matchedExact: true };
+  }
+  return { entries: withItems.slice(0, 1), matchedExact: false };
+}
+
+function createChangelogCache(cachePath) {
+  function readAll() {
+    try {
+      if (!fs.existsSync(cachePath)) {
+        return { schemaVersion: 1, entries: {} };
+      }
+      const raw = JSON.parse(fs.readFileSync(cachePath, "utf8"));
+      if (raw && typeof raw === "object" && raw.entries && typeof raw.entries === "object") {
+        return { schemaVersion: 1, entries: raw.entries };
+      }
+    } catch (err) {
+      console.warn("[MultiToolMod] Failed to read changelog cache:", err?.message || err);
+    }
+    return { schemaVersion: 1, entries: {} };
+  }
+
+  function writeAll(store) {
+    try {
+      fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+      const tmp = `${cachePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(store, null, 2) + "\n", "utf8");
+      fs.renameSync(tmp, cachePath);
+    } catch (err) {
+      console.warn("[MultiToolMod] Failed to write changelog cache:", err?.message || err);
+    }
+  }
+
+  function keyFor(channel, version) {
+    return `${channel}:${stripLeadingV(version)}`;
+  }
+
+  function get(channel, version, { sha512 = null, size = null, url = null } = {}) {
+    const store = readAll();
+    const entry = store.entries[keyFor(channel, version)];
+    if (!entry || typeof entry !== "object") return null;
+
+    if (sha512 && entry.installerSha512 && entry.installerSha512 !== sha512) {
+      return null;
+    }
+    if (!sha512 && size && entry.installerSize && entry.installerSize !== size) {
+      return null;
+    }
+    if (!sha512 && !size && url && entry.installerUrl && entry.installerUrl !== url) {
+      return null;
+    }
+
+    return {
+      ...entry,
+      releases: normalizeReleaseNotesDoc(entry.releases || [])
+    };
+  }
+
+  function set(channel, version, payload) {
+    const store = readAll();
+    const key = keyFor(channel, version);
+    store.entries[key] = {
+      channel,
+      version: stripLeadingV(version),
+      installerSha512: payload.installerSha512 || null,
+      installerSize: payload.installerSize ?? null,
+      installerUrl: payload.installerUrl || null,
+      installerEtag: payload.installerEtag || null,
+      source: payload.source || null,
+      fetchedAt: Date.now(),
+      releases: normalizeReleaseNotesDoc(payload.releases || [])
+    };
+
+    const keys = Object.keys(store.entries);
+    if (keys.length > MAX_CACHED_RELEASES) {
+      keys
+        .sort((a, b) => (store.entries[b]?.fetchedAt || 0) - (store.entries[a]?.fetchedAt || 0))
+        .slice(MAX_CACHED_RELEASES)
+        .forEach((oldKey) => {
+          delete store.entries[oldKey];
+        });
+    }
+
+    writeAll(store);
+  }
+
+  return { path: cachePath, get, set };
 }
 
 export function createUpdateControlPlugin() {
@@ -196,6 +318,11 @@ export function createUpdateControlPlugin() {
       let origQuitAndInstall = null;
       let manualUpdateInProgress = false;
       let checkInFlight = null;
+      const rangeFetchesInFlight = new Map();
+
+      const changelogCache = createChangelogCache(
+        path.join(path.dirname(config.path), CHANGELOG_CACHE_FILENAME)
+      );
 
       const state = {
         currentVersion: app.getVersion() || "0.0.0",
@@ -210,7 +337,10 @@ export function createUpdateControlPlugin() {
         changelog: {
           manifestNotes: null,
           entries: [],
-          matchedExact: false
+          matchedExact: false,
+          loading: false,
+          source: null,
+          cached: false
         },
         blockedAutoChecks: 0,
         updaterPatched: false,
@@ -242,7 +372,10 @@ export function createUpdateControlPlugin() {
           changelog: {
             manifestNotes: state.changelog.manifestNotes,
             entries: state.changelog.entries,
-            matchedExact: state.changelog.matchedExact
+            matchedExact: state.changelog.matchedExact,
+            loading: Boolean(state.changelog.loading),
+            source: state.changelog.source || null,
+            cached: Boolean(state.changelog.cached)
           }
         };
       }
@@ -338,13 +471,63 @@ export function createUpdateControlPlugin() {
         return { block: true, value: null };
       });
 
+      async function fetchRemoteReleaseNotesNormalized() {
+        try {
+          const rnRes = await fetch(RELEASE_NOTES_URL, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(8_000)
+          });
+          if (!rnRes.ok) return null;
+          const rnDoc = await rnRes.json();
+          return normalizeReleaseNotesDoc(rnDoc);
+        } catch {
+          return null;
+        }
+      }
+
+      async function fetchAndCacheInstallerChangelog({ channel, version, sha512, size, directDownloadUrl }) {
+        const key = `${channel}:${version}:${sha512 || size || directDownloadUrl}`;
+        if (rangeFetchesInFlight.has(key)) {
+          return rangeFetchesInFlight.get(key);
+        }
+
+        const task = (async () => {
+          try {
+            const res = await extractChangelogFromInstaller(directDownloadUrl);
+            const normalized = normalizeReleaseNotesDoc(res.doc || { releases: [] });
+            changelogCache.set(channel, version, {
+              installerSha512: sha512 || null,
+              installerSize: size ?? null,
+              installerUrl: directDownloadUrl,
+              installerEtag: res.etag || null,
+              source: "installer-range",
+              releases: normalized
+            });
+            const mib = (res.stats.downloadedBytes / (1024 * 1024)).toFixed(2);
+            const pct = res.stats.totalBytes
+              ? ((100 * res.stats.downloadedBytes) / res.stats.totalBytes).toFixed(2)
+              : "?";
+            console.log(
+              `[MultiToolMod] Cached changelog for v${version} (${channel}) via HTTP Range: ${res.stats.requests} reqs, ${mib} MiB (${pct}%), ${res.stats.elapsedMs}ms`
+            );
+            return normalized;
+          } finally {
+            rangeFetchesInFlight.delete(key);
+          }
+        })();
+
+        rangeFetchesInFlight.set(key, task);
+        return task;
+      }
+
       // 3) Lightweight read-only update & changelog checker
-      async function checkNow() {
+      async function checkNow({ manual = false } = {}) {
         if (checkInFlight) return checkInFlight;
 
         const run = (async () => {
           const currentVersion = app.getVersion() || state.currentVersion;
-          const channel = config.get().updates.channel;
+          const uCfg = config.get().updates;
+          const channel = uCfg.channel;
           const feedBase = feedBaseUrl(channel);
           state.currentVersion = currentVersion;
           state.channel = channel;
@@ -354,7 +537,8 @@ export function createUpdateControlPlugin() {
 
           try {
             let parsed;
-            if (process.env.MULTITOOL_MOD_TEST_UPDATE_JSON) {
+            const isTestOverride = Boolean(process.env.MULTITOOL_MOD_TEST_UPDATE_JSON);
+            if (isTestOverride) {
               parsed = JSON.parse(process.env.MULTITOOL_MOD_TEST_UPDATE_JSON);
             } else {
               const ymlRes = await fetch(`${feedBase}/latest.yml`, {
@@ -374,12 +558,15 @@ export function createUpdateControlPlugin() {
             const hasUpdate = compareVersions(parsed.version, currentVersion) > 0;
             const minSupported = parsed.minSupportedVersion || null;
             const isForced = Boolean(minSupported && compareVersions(currentVersion, minSupported) < 0);
-            const directDownloadUrl = parsed.path ? `${feedBase}/${parsed.path}` : downloadPageUrl(channel);
+            const cleanPath = parsed.path ? String(parsed.path).replace(/^\/+/, "") : null;
+            const directDownloadUrl = cleanPath ? `${feedBase}/${cleanPath}` : downloadPageUrl(channel);
+            const isIgnored = uCfg.ignoredVersions.includes(parsed.version);
 
             state.latest = {
               version: parsed.version,
               releaseDate: parsed.releaseDate || null,
               size: parsed.size ?? null,
+              sha512: parsed.sha512 || null,
               path: parsed.path || null,
               stagingPercentage: parsed.stagingPercentage ?? null,
               directDownloadUrl,
@@ -390,33 +577,214 @@ export function createUpdateControlPlugin() {
             state.minSupportedVersion = minSupported;
             state.checkedAt = Date.now();
 
-            // Fetch remote release notes (best-effort; never fails the update check)
-            let releaseEntries = [];
-            let matchedExact = false;
-            try {
-              const rnRes = await fetch(RELEASE_NOTES_URL, {
-                cache: "no-store",
-                signal: AbortSignal.timeout(8_000)
-              });
-              if (rnRes.ok) {
-                const rnDoc = await rnRes.json();
-                const extracted = extractReleaseNotesForUpdate(rnDoc, currentVersion, parsed.version);
-                releaseEntries = extracted.entries;
-                matchedExact = extracted.matchedExact;
-              }
-            } catch {
-            }
+            const manifestNotes = parsed.releaseNotes || null;
 
-            state.changelog = {
-              manifestNotes: parsed.releaseNotes || null,
-              entries: releaseEntries,
-              matchedExact
-            };
+            if (manifestNotes) {
+              state.changelog = {
+                manifestNotes,
+                entries: [],
+                matchedExact: true,
+                loading: false,
+                source: "manifest",
+                cached: false
+              };
+            } else if (!hasUpdate) {
+              // Already on the latest version: read local ASAR release-notes.json (instant, 0 network)
+              let localNormalized = null;
+              try {
+                if (asarPath && fs.existsSync(asarPath)) {
+                  const localDoc = readReleaseNotesFromAsar(asarPath);
+                  if (localDoc) localNormalized = normalizeReleaseNotesDoc(localDoc);
+                }
+              } catch {
+              }
+
+              if (localNormalized && localNormalized.length > 0) {
+                const selected = selectChangelogEntries(localNormalized, currentVersion, parsed.version, false);
+                state.changelog = {
+                  manifestNotes: null,
+                  entries: selected.entries,
+                  matchedExact: selected.matchedExact,
+                  loading: false,
+                  source: "local-asar",
+                  cached: true
+                };
+              } else {
+                const remoteNormalized = await fetchRemoteReleaseNotesNormalized();
+                const selected = selectChangelogEntries(remoteNormalized || [], currentVersion, parsed.version, false);
+                state.changelog = {
+                  manifestNotes: null,
+                  entries: selected.entries,
+                  matchedExact: selected.matchedExact,
+                  loading: false,
+                  source: remoteNormalized ? "remote-json" : null,
+                  cached: false
+                };
+              }
+            } else {
+              // New version available: resolve changelog from disk cache -> remote JSON -> installer HTTP Range
+              const cachedEntry = changelogCache.get(channel, parsed.version, {
+                sha512: parsed.sha512,
+                size: parsed.size,
+                url: directDownloadUrl
+              });
+
+              if (cachedEntry) {
+                const cachedSelected = selectChangelogEntries(
+                  cachedEntry.releases,
+                  currentVersion,
+                  parsed.version,
+                  true
+                );
+
+                if (cachedSelected.matchedExact) {
+                  state.changelog = {
+                    manifestNotes: null,
+                    entries: cachedSelected.entries,
+                    matchedExact: true,
+                    loading: false,
+                    source: cachedEntry.source || "cache",
+                    cached: true
+                  };
+                } else if (cachedEntry.source === "installer-range") {
+                  // Installer for this exact sha512 was already inspected (e.g. empty release notes).
+                  // Do a lightweight web JSON check in case notes were published later, but never re-download the installer.
+                  const remoteNormalized = await fetchRemoteReleaseNotesNormalized();
+                  const remoteSelected = remoteNormalized
+                    ? selectChangelogEntries(remoteNormalized, currentVersion, parsed.version, true)
+                    : null;
+
+                  if (remoteSelected?.matchedExact) {
+                    changelogCache.set(channel, parsed.version, {
+                      installerSha512: parsed.sha512 || null,
+                      installerSize: parsed.size ?? null,
+                      installerUrl: directDownloadUrl,
+                      source: "remote-json",
+                      releases: remoteNormalized
+                    });
+                    state.changelog = {
+                      manifestNotes: null,
+                      entries: remoteSelected.entries,
+                      matchedExact: true,
+                      loading: false,
+                      source: "remote-json",
+                      cached: false
+                    };
+                  } else {
+                    state.changelog = {
+                      manifestNotes: null,
+                      entries: cachedSelected.entries,
+                      matchedExact: false,
+                      loading: false,
+                      source: "installer-range",
+                      cached: true
+                    };
+                  }
+                } else {
+                  state.changelog = {
+                    manifestNotes: null,
+                    entries: cachedSelected.entries,
+                    matchedExact: cachedSelected.matchedExact,
+                    loading: false,
+                    source: cachedEntry.source || "cache",
+                    cached: true
+                  };
+                }
+              } else {
+                // Not cached yet: try fast remote release-notes.json first
+                const remoteNormalized = await fetchRemoteReleaseNotesNormalized();
+                const remoteSelected = remoteNormalized
+                  ? selectChangelogEntries(remoteNormalized, currentVersion, parsed.version, true)
+                  : { entries: [], matchedExact: false };
+
+                if (remoteSelected.matchedExact) {
+                  changelogCache.set(channel, parsed.version, {
+                    installerSha512: parsed.sha512 || null,
+                    installerSize: parsed.size ?? null,
+                    installerUrl: directDownloadUrl,
+                    source: "remote-json",
+                    releases: remoteNormalized
+                  });
+                  state.changelog = {
+                    manifestNotes: null,
+                    entries: remoteSelected.entries,
+                    matchedExact: true,
+                    loading: false,
+                    source: "remote-json",
+                    cached: false
+                  };
+                } else {
+                  const canExtractFromInstaller =
+                    Boolean(directDownloadUrl && /\.exe(?:$|\?)/i.test(directDownloadUrl)) &&
+                    (!isTestOverride || parsed.fetchInstallerChangelog === true) &&
+                    (manual || !isIgnored);
+
+                  if (canExtractFromInstaller) {
+                    state.changelog = {
+                      manifestNotes: null,
+                      entries: remoteSelected.entries,
+                      matchedExact: false,
+                      loading: true,
+                      source: null,
+                      cached: false
+                    };
+                    broadcastState();
+
+                    try {
+                      const installerReleases = await fetchAndCacheInstallerChangelog({
+                        channel,
+                        version: parsed.version,
+                        sha512: parsed.sha512,
+                        size: parsed.size,
+                        directDownloadUrl
+                      });
+                      const installerSelected = selectChangelogEntries(
+                        installerReleases,
+                        currentVersion,
+                        parsed.version,
+                        true
+                      );
+                      state.changelog = {
+                        manifestNotes: null,
+                        entries: installerSelected.entries,
+                        matchedExact: installerSelected.matchedExact,
+                        loading: false,
+                        source: "installer-range",
+                        cached: false
+                      };
+                    } catch (rangeErr) {
+                      console.warn(
+                        "[MultiToolMod] Failed to extract changelog from installer via Range:",
+                        rangeErr?.message || rangeErr
+                      );
+                      state.changelog = {
+                        manifestNotes: null,
+                        entries: remoteSelected.entries,
+                        matchedExact: false,
+                        loading: false,
+                        source: remoteSelected.entries.length > 0 ? "remote-json" : null,
+                        cached: false
+                      };
+                    }
+                  } else {
+                    state.changelog = {
+                      manifestNotes: null,
+                      entries: remoteSelected.entries,
+                      matchedExact: false,
+                      loading: false,
+                      source: remoteSelected.entries.length > 0 ? "remote-json" : null,
+                      cached: false
+                    };
+                  }
+                }
+              }
+            }
           } catch (err) {
             state.error = err instanceof Error ? err.message : String(err);
             state.checkedAt = Date.now();
           } finally {
             state.checking = false;
+            state.changelog.loading = false;
             checkInFlight = null;
             broadcastState();
           }
@@ -538,7 +906,12 @@ export function createUpdateControlPlugin() {
 
       config.onChange((next, prev) => {
         if (next.updates.channel !== prev.updates.channel) {
-          void checkNow();
+          const trigger = () => void checkNow({ manual: true });
+          if (checkInFlight) {
+            checkInFlight.finally(trigger);
+          } else {
+            trigger();
+          }
         } else {
           broadcastState();
         }
@@ -546,7 +919,7 @@ export function createUpdateControlPlugin() {
 
       // Mod IPC endpoints
       ipc.handleMod("mod:updates:get-state", () => getSnapshot());
-      ipc.handleMod("mod:updates:check", () => checkNow());
+      ipc.handleMod("mod:updates:check", () => checkNow({ manual: true }));
       ipc.handleMod("mod:updates:install", () => runManualInstall());
 
       ipc.handleMod("mod:updates:ignore", (_event, version) => {

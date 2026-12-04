@@ -68,12 +68,23 @@ function renderChangelogInto(container, state, lang) {
   const manifestNotes = state.changelog?.manifestNotes;
   const entries = Array.isArray(state.changelog?.entries) ? state.changelog.entries : [];
 
+  if (state.changelog?.loading && !manifestNotes && entries.length === 0) {
+    const loading = document.createElement("p");
+    loading.className = "mtm-row-desc";
+    loading.textContent = t(
+      "Загрузка списка изменений из установщика…",
+      "Loading release notes from the installer…"
+    );
+    container.appendChild(loading);
+    return;
+  }
+
   if (!manifestNotes && entries.length === 0) {
     const empty = document.createElement("p");
     empty.className = "mtm-row-desc";
     empty.textContent = t(
-      "Чейнджлог для этой версии пока не опубликован на сервере.",
-      "No changelog has been published for this version yet."
+      "Список изменений для этой версии не опубликован.",
+      "Release notes for this version have not been published."
     );
     container.appendChild(empty);
     return;
@@ -86,12 +97,18 @@ function renderChangelogInto(container, state, lang) {
     container.appendChild(pre);
   }
 
-  if (entries.length > 0 && !state.changelog?.matchedExact && state.hasUpdate && state.latest?.version) {
+  if (
+    entries.length > 0 &&
+    !state.changelog?.matchedExact &&
+    state.hasUpdate &&
+    state.latest?.version &&
+    state.changelog?.source !== "installer-range"
+  ) {
     const note = document.createElement("p");
     note.className = "mtm-changelog-note";
     note.textContent = t(
-      `Примечание: описание конкретно для v${state.latest.version} ещё не появилось в release-notes.json. Ниже показан последний опубликованный релиз:`,
-      `Note: release notes specifically for v${state.latest.version} are not yet in release-notes.json. Showing the latest published release:`
+      `Примечание: описание конкретно для v${state.latest.version} не опубликовано. Ниже показаны промежуточные изменения:`,
+      `Note: release notes specifically for v${state.latest.version} are not published. Showing intermediate changes:`
     );
     container.appendChild(note);
   }
@@ -559,13 +576,15 @@ export function createUpdateSettingsSection() {
         // Changelog badge & body
         const entryCount = state.changelog?.entries?.length || 0;
         const hasNotes = Boolean(state.changelog?.manifestNotes || entryCount > 0);
-        changelogBadge.textContent = hasNotes
-          ? state.changelog?.matchedExact
-            ? t(`v${latestVer}`, `v${latestVer}`)
-            : entryCount > 0
-              ? state.changelog.entries[0].tag || t("Доступно", "Available")
-              : t("Доступно", "Available")
-          : t("Нет данных", "Unavailable");
+        changelogBadge.textContent = state.changelog?.loading
+          ? t("Загрузка…", "Loading…")
+          : hasNotes
+            ? state.changelog?.matchedExact
+              ? t(`v${latestVer || state.currentVersion}`, `v${latestVer || state.currentVersion}`)
+              : entryCount > 0
+                ? state.changelog.entries[0].tag || t("Доступно", "Available")
+                : t("Доступно", "Available")
+            : t("Нет данных", "Unavailable");
         renderChangelogInto(changelogBody, state, lang);
       }
 

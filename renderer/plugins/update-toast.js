@@ -2,8 +2,8 @@
  * Non-invasive floating corner notification for MultiTool updates.
  * - Appears only when a newer version is available and not ignored
  * - Highlights server-forced updates (minSupportedVersion) without blocking the app
- * - Shows an optional inline changelog preview
- * - Allows ignoring the version permanently or jumping directly to Settings -> Mod
+ * - Displays the version changelog directly (fetched & cached from installer when needed)
+ * - Allows skipping the version permanently or jumping directly to Settings -> Mod
  */
 
 function getLang() {
@@ -61,7 +61,6 @@ export function initUpdateToast() {
   let config = { updates: { showNotifications: true } };
   let state = null;
   let dismissedVersion = null;
-  let changelogOpen = false;
   let toastEl = null;
 
   function removeToast() {
@@ -69,6 +68,26 @@ export function initUpdateToast() {
       toastEl.remove();
       toastEl = null;
     }
+  }
+
+  function appendChangelogItems(parentEl, items) {
+    const ul = document.createElement("ul");
+    ul.className = "mtm-changelog-list";
+    for (const item of items || []) {
+      const li = document.createElement("li");
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "mtm-changelog-item-title";
+      titleSpan.textContent = item.title;
+      li.appendChild(titleSpan);
+      if (item.description) {
+        const descSpan = document.createElement("span");
+        descSpan.className = "mtm-changelog-item-desc";
+        descSpan.textContent = item.description;
+        li.appendChild(descSpan);
+      }
+      ul.appendChild(li);
+    }
+    parentEl.appendChild(ul);
   }
 
   function render() {
@@ -80,6 +99,7 @@ export function initUpdateToast() {
       !state?.hasUpdate ||
       !latestVer ||
       state.ignored ||
+      state.changelog?.loading ||
       dismissedVersion === latestVer
     ) {
       removeToast();
@@ -112,7 +132,7 @@ export function initUpdateToast() {
     const badge = document.createElement("span");
     badge.className = state.isForced ? "mtm-badge mtm-badge-danger" : "mtm-badge mtm-badge-warn";
     badge.textContent = state.isForced
-      ? t("Принудительное обновление (забл.)", "Forced update (blocked)")
+      ? t("Принудительное обновление", "Forced update")
       : t("Доступно обновление", "Update available");
 
     const closeBtn = document.createElement("button");
@@ -129,102 +149,79 @@ export function initUpdateToast() {
     head.appendChild(closeBtn);
     toastEl.appendChild(head);
 
-    // Body text
+    // Version title
     const title = document.createElement("div");
     title.className = "mtm-toast-title";
     title.textContent = `MultiTool v${latestVer}`;
     toastEl.appendChild(title);
 
-    const desc = document.createElement("p");
-    desc.className = "mtm-toast-desc";
-    if (state.isForced) {
-      desc.textContent = t(
-        `Сервер требует минимум v${state.minSupportedVersion} (у вас v${state.currentVersion}). Мод заблокировал принудительный выход — можно продолжать работу или обновиться вручную.`,
-        `Server requires at least v${state.minSupportedVersion} (current: v${state.currentVersion}). The mod blocked forced shutdown — keep working or update manually.`
-      );
-    } else {
-      desc.textContent = t(
-        `Установлена v${state.currentVersion}. Автообновление остановлено модом — вы можете игнорировать или обновиться вручную.`,
-        `Installed: v${state.currentVersion}. Auto-update is paused by the mod — ignore or update manually.`
-      );
-    }
-    toastEl.appendChild(desc);
-
-    // Optional inline changelog preview
+    // Changelog (always visible, no collapsible container)
     if (hasChangelog) {
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "mtm-toast-link";
-      toggle.textContent = changelogOpen
-        ? t("Скрыть список изменений", "Hide changelog")
-        : t("Показать список изменений", "Show changelog");
-      toggle.addEventListener("click", () => {
-        changelogOpen = !changelogOpen;
-        render();
-      });
-      toastEl.appendChild(toggle);
-
-      if (changelogOpen) {
-        const box = document.createElement("div");
-        box.className = "mtm-toast-changelog";
-        if (manifestNotes) {
-          const p = document.createElement("div");
-          p.className = "mtm-changelog-manifest";
-          p.textContent = manifestNotes;
-          box.appendChild(p);
-        }
-        const firstEntry = entries[0];
-        if (firstEntry) {
-          if (!state.changelog?.matchedExact) {
-            const note = document.createElement("div");
-            note.className = "mtm-changelog-note";
-            note.textContent = t(
-              `Последний опубликованный чейнджлог (${firstEntry.tag}):`,
-              `Latest published changelog (${firstEntry.tag}):`
-            );
-            box.appendChild(note);
-          }
-          const ul = document.createElement("ul");
-          ul.className = "mtm-changelog-list";
-          for (const item of (firstEntry.items || []).slice(0, 5)) {
-            const li = document.createElement("li");
-            const s = document.createElement("span");
-            s.className = "mtm-changelog-item-title";
-            s.textContent = item.title;
-            li.appendChild(s);
-            ul.appendChild(li);
-          }
-          box.appendChild(ul);
-        }
-        toastEl.appendChild(box);
+      const box = document.createElement("div");
+      box.className = "mtm-toast-changelog";
+      if (manifestNotes) {
+        const p = document.createElement("div");
+        p.className = "mtm-changelog-manifest";
+        p.textContent = manifestNotes;
+        box.appendChild(p);
       }
+      if (entries.length === 1) {
+        const only = entries[0];
+        if (!state.changelog?.matchedExact && only.version) {
+          const verLabel = document.createElement("div");
+          verLabel.className = "mtm-toast-changelog-ver";
+          verLabel.textContent = `v${only.version}`;
+          box.appendChild(verLabel);
+        }
+        appendChangelogItems(box, only.items);
+      } else if (entries.length > 1) {
+        for (const entry of entries) {
+          const group = document.createElement("div");
+          group.className = "mtm-toast-changelog-group";
+          const verLabel = document.createElement("div");
+          verLabel.className = "mtm-toast-changelog-ver";
+          verLabel.textContent = `v${entry.version}`;
+          group.appendChild(verLabel);
+          appendChangelogItems(group, entry.items);
+          box.appendChild(group);
+        }
+      }
+      toastEl.appendChild(box);
+    } else {
+      const empty = document.createElement("p");
+      empty.className = "mtm-toast-desc mtm-toast-empty";
+      empty.textContent = t(
+        "Список изменений для этой версии не опубликован.",
+        "Release notes for this version have not been published."
+      );
+      toastEl.appendChild(empty);
     }
 
-    // Action buttons
+    // Action buttons (single row)
     const actions = document.createElement("div");
     actions.className = "mtm-toast-actions";
 
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.className = "mtm-btn mtm-btn-primary";
-    openBtn.textContent = t("Открыть в настройках", "Open in Settings");
+    openBtn.textContent = t("Настройки", "Settings");
     openBtn.addEventListener("click", () => {
       dismissedVersion = latestVer;
       removeToast();
       openModSettingsTab("update-settings");
     });
 
-    const ignoreBtn = document.createElement("button");
-    ignoreBtn.type = "button";
-    ignoreBtn.className = "mtm-btn";
-    ignoreBtn.textContent = t(`Игнорировать v${latestVer}`, `Ignore v${latestVer}`);
-    ignoreBtn.addEventListener("click", () => {
+    const skipBtn = document.createElement("button");
+    skipBtn.type = "button";
+    skipBtn.className = "mtm-btn";
+    skipBtn.textContent = t("Пропустить версию", "Skip version");
+    skipBtn.addEventListener("click", () => {
       void api.ignoreUpdateVersion?.(latestVer);
       removeToast();
     });
 
     actions.appendChild(openBtn);
-    actions.appendChild(ignoreBtn);
+    actions.appendChild(skipBtn);
     toastEl.appendChild(actions);
   }
 

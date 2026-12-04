@@ -649,25 +649,8 @@
   color: var(--muted-foreground);
 }
 
-.mtm-toast-link {
-  align-self: flex-start;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--foreground);
-  font: 500 12px / 16px var(--font-family-sans);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-  opacity: 0.85;
-}
-
-.mtm-toast-link:hover {
-  opacity: 1;
-}
-
 .mtm-toast-changelog {
-  max-height: 150px;
+  max-height: 200px;
   overflow-y: auto;
   padding: 8px 10px;
   border-radius: 8px;
@@ -675,14 +658,33 @@
   background: var(--deslop-primary-5, rgba(127, 127, 127, 0.08));
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+.mtm-toast-changelog-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mtm-toast-changelog-ver {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--muted-foreground);
 }
 
 .mtm-toast-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
   margin-top: 2px;
+}
+
+.mtm-toast-actions .mtm-btn {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 /* Compact window icon controls & 3-dots menu */
