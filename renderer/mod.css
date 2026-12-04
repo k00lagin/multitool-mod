@@ -1549,30 +1549,38 @@ html[data-mtm-header-wordmark="true"] [data-component="window-strip"] [data-comp
   opacity: 0.5;
 }
 
-/* MultiShef New Chat Target Picker (T3 Code "Run on" style) */
+/* MultiShef New Chat Target Picker (inline inside composer toolbar) */
 .mtm-ms-picker-wrap {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  pointer-events: auto;
 }
 
-.mtm-ms-picker-standalone {
-  margin-top: 6px;
-  padding: 0 12px;
+.mtm-ms-picker-inline {
+  height: 32px;
+}
+
+.mtm-ms-picker-compact .mtm-ms-picker-btn {
+  gap: 6px;
+  height: 24px;
+  max-width: 210px;
+  border-radius: 7px;
+  font: 500 12px / 16px var(--font-family-sans);
 }
 
 .mtm-ms-picker-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  max-width: 210px;
+  gap: 5px;
+  height: 28px;
+  max-width: 190px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--deslop-primary-60, var(--muted-foreground));
-  font: 500 12px / 16px var(--font-family-sans);
+  font: 500 13px / 18px var(--font-family-sans);
   cursor: pointer;
   transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
 }

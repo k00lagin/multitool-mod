@@ -1041,12 +1041,51 @@ export function initMultishefPicker() {
 
     for (const frame of frames) {
       const paramsBar = frame.querySelector('[data-component="prompt-params"]');
-      const mountHost = paramsBar || frame;
+      const layoutMode = frame.getAttribute("data-layout");
       let existing = frame.querySelector("[data-mtm-multishef-picker]");
+
+      let mountHost = null;
+      let insertRef = null;
+      let wrapClass = "mtm-ms-picker-wrap";
+      let hidePicker = false;
+
+      if (paramsBar) {
+        // Compact composer (`data-layout="chat"`): keep previous layout in the bottom params row
+        mountHost = paramsBar;
+        insertRef = paramsBar.firstChild;
+        wrapClass = "mtm-ms-picker-wrap mtm-ms-picker-compact";
+      } else if (layoutMode === "main") {
+        // Centered multi-line composer: place inline inside the bottom toolbar between
+        // the attachment button(s) and the permissions picker, without adding a row below.
+        const toolbar = frame.querySelector(
+          '[data-prompt-toolbar]:not([data-component="prompt-params"]):not([aria-hidden="true"])'
+        );
+        const attachBtn = toolbar?.querySelector('[data-action="prompt-attach"]');
+        if (toolbar && attachBtn) {
+          hidePicker = Boolean(attachBtn.closest('.hidden, [aria-hidden="true"]') || attachBtn.disabled);
+          let attachGroup = attachBtn;
+          while (attachGroup && attachGroup.parentElement !== toolbar) {
+            attachGroup = attachGroup.parentElement;
+          }
+          mountHost = toolbar;
+          insertRef = attachGroup ? attachGroup.nextSibling : toolbar.firstChild;
+          wrapClass = "mtm-ms-picker-wrap mtm-ms-picker-inline";
+        }
+      }
+
+      if (!mountHost) {
+        if (existing) existing.remove();
+        continue;
+      }
+
+      if (hidePicker) {
+        if (existing) existing.style.display = "none";
+        continue;
+      }
 
       if (!existing) {
         const wrap = document.createElement("div");
-        wrap.className = paramsBar ? "mtm-ms-picker-wrap" : "mtm-ms-picker-wrap mtm-ms-picker-standalone";
+        wrap.className = wrapClass;
         wrap.setAttribute("data-mtm-multishef-picker", "true");
         wrap.setAttribute("data-prevent-autofocus", "true");
 
@@ -1067,12 +1106,19 @@ export function initMultishefPicker() {
         });
 
         wrap.appendChild(btn);
-        if (paramsBar) {
-          paramsBar.insertBefore(wrap, paramsBar.firstChild);
-        } else {
-          mountHost.appendChild(wrap);
-        }
+        mountHost.insertBefore(wrap, insertRef);
         existing = wrap;
+      } else {
+        existing.style.display = "";
+        if (existing.className !== wrapClass) {
+          existing.className = wrapClass;
+        }
+        const alreadyInPlace =
+          existing.parentElement === mountHost &&
+          (insertRef === existing || existing.nextSibling === insertRef);
+        if (!alreadyInPlace) {
+          mountHost.insertBefore(existing, insertRef);
+        }
       }
 
       const btn = existing.querySelector(".mtm-ms-picker-btn");
