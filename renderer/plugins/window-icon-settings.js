@@ -8,6 +8,7 @@ const FALLBACK_INNER_XML =
   '<path fill="currentColor" fill-rule="evenodd" d="M9.97674 0C9.98653 1.04702 9.97809 2.11763 9.97809 3.1665V4.54529L11.347 1.98133C11.9982 0.761541 13.2669 0 14.6476 0H19.9582C19.968 1.04702 19.9596 2.11763 19.9596 3.1665L19.9597 8.74573C19.4662 8.75424 19.7252 8.74738 19.2303 8.74745L15.2372 8.74635C15.2309 8.28696 15.2366 7.68101 15.2366 7.21986L15.2374 1.92261C15.2374 1.7869 15.0518 1.74838 14.9981 1.87293L12.0306 8.74573H9.9782L9.72562 8.74952C9.56706 8.75118 9.61998 8.74741 9.24884 8.74745L7.75113 8.74635V8.74573H7.73566L7.75077 8.71729C7.74498 8.26163 7.75052 7.67137 7.75052 7.21986L7.75125 1.92261C7.75127 1.7869 7.56574 1.74838 7.51195 1.87293L4.54444 8.74573H0L3.61134 1.98133C4.26257 0.761541 5.53124 0 6.91198 0H9.97674Z"/>';
 
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
+const VARIANT_KEYS = ["dark", "light", "theme"];
 
 const ICON_VARIANTS = {
   dark: {
@@ -29,8 +30,37 @@ const ICON_VARIANTS = {
       ru: "Светлая",
       en: "Light"
     }
+  },
+  theme: {
+    id: "theme",
+    title: {
+      ru: "По текущей теме",
+      en: "Match current theme"
+    }
   }
 };
+
+const SCHEME_OPTIONS = [
+  {
+    id: "system",
+    title: { ru: "Системная", en: "System" },
+    svg: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 13.5h5M8 11v2.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`
+  },
+  {
+    id: "light",
+    title: { ru: "Светлая", en: "Light" },
+    svg: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.35"/><path d="M8 1.75v1.4M8 12.85v1.4M1.75 8h1.4M12.85 8h1.4M3.58 3.58l.99.99M11.43 11.43l.99.99M12.42 3.58l-.99.99M4.57 11.43l-.99.99" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`
+  },
+  {
+    id: "dark",
+    title: { ru: "Тёмная", en: "Dark" },
+    svg: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M13.25 9.85A5.5 5.5 0 0 1 6.15 2.75a5.5 5.5 0 1 0 7.1 7.1Z" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  }
+];
+
+const CHEVRON_DOWN_SVG = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><path d="M4.25 6.25 8 10l3.75-3.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const SUN_MINI_SVG = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.75" stroke="currentColor" stroke-width="1.35"/><path d="M8 2v1.3M8 12.7V14M2 8h1.3M12.7 8H14M3.76 3.76l.92.92M11.32 11.32l.92.92M12.24 3.76l-.92.92M4.68 11.32l-.92.92" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
+const MOON_MINI_SVG = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><path d="M13 9.75A5.25 5.25 0 0 1 6.25 3a5.25 5.25 0 1 0 6.75 6.75Z" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 function simpleHash(str) {
   let h = 2166136261;
@@ -39,6 +69,185 @@ function simpleHash(str) {
     h = Math.imul(h, 16777619);
   }
   return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+function parseColorRgb(raw) {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim();
+  if (!s) return null;
+
+  if (s.startsWith("#")) {
+    const hex = s.slice(1);
+    if (hex.length === 3 || hex.length === 4) {
+      return {
+        r: parseInt(hex[0] + hex[0], 16),
+        g: parseInt(hex[1] + hex[1], 16),
+        b: parseInt(hex[2] + hex[2], 16)
+      };
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16)
+      };
+    }
+    return null;
+  }
+
+  const rgbMatch = s.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+  if (rgbMatch) {
+    return {
+      r: Math.max(0, Math.min(255, Math.round(Number(rgbMatch[1])))),
+      g: Math.max(0, Math.min(255, Math.round(Number(rgbMatch[2])))),
+      b: Math.max(0, Math.min(255, Math.round(Number(rgbMatch[3]))))
+    };
+  }
+  return null;
+}
+
+function relativeLuminance(rgb) {
+  const lin = (c) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b);
+}
+
+function contrastRatio(c1, c2) {
+  const r1 = parseColorRgb(c1);
+  const r2 = parseColorRgb(c2);
+  if (!r1 || !r2) return 0;
+  const l1 = relativeLuminance(r1);
+  const l2 = relativeLuminance(r2);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function toRgba(color, alpha, fallback) {
+  const rgb = parseColorRgb(color);
+  if (!rgb) return fallback;
+  return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
+}
+
+function readRootCssVar(name) {
+  try {
+    const val = getComputedStyle(document.documentElement).getPropertyValue(name)?.trim();
+    return val || null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeVariant(raw) {
+  return raw === "light" || raw === "theme" ? raw : "dark";
+}
+
+function getThemeModeNow() {
+  const themeApi = window.__multitoolModTheme;
+  const mode = themeApi?.mode?.() || document.documentElement.dataset.colorScheme;
+  return mode === "light" ? "light" : "dark";
+}
+
+function getThemeIdNow() {
+  const themeApi = window.__multitoolModTheme;
+  return themeApi?.themeId?.() || document.documentElement.dataset.theme || "gigatool";
+}
+
+export function resolveActiveThemeIconColors() {
+  const themeApi = window.__multitoolModTheme;
+  const themeId = getThemeIdNow();
+  const mode = getThemeModeNow();
+  const isDark = mode === "dark";
+
+  if (themeId === "gigatool") {
+    const base = isDark ? ICON_VARIANTS.dark : ICON_VARIANTS.light;
+    return {
+      tileBg: base.tileBg,
+      tileBorder: base.tileBorder,
+      glyphColor: base.glyphColor,
+      signature: `gigatool|${mode}|${base.tileBg}|${base.glyphColor}`
+    };
+  }
+
+  const themeObj = themeApi?.themes?.()?.[themeId] || null;
+  const variant = themeObj ? (isDark ? themeObj.dark : themeObj.light) : null;
+  const palette = variant?.palette || {};
+  const overrides = variant?.overrides || {};
+  const tokens = themeObj && themeApi?.resolveVariantTokens ? themeApi.resolveVariantTokens(themeObj, isDark) : null;
+
+  const tileBg =
+    tokens?.["surface-raised-stronger-non-alpha"] ||
+    tokens?.["surface-raised-base"] ||
+    tokens?.["background-base"] ||
+    overrides["background-base"] ||
+    palette.neutral ||
+    readRootCssVar("--deslop-elevation-2") ||
+    readRootCssVar("--background-base") ||
+    (isDark ? ICON_VARIANTS.dark.tileBg : ICON_VARIANTS.light.tileBg);
+
+  const primaryCandidate = palette.primary || tokens?.["text-interactive-base"] || null;
+  const strongCandidate =
+    tokens?.["text-strong"] ||
+    overrides["text-strong"] ||
+    palette.ink ||
+    readRootCssVar("--deslop-primary") ||
+    (isDark ? "#ffffff" : "#111111");
+
+  const glyphColor =
+    primaryCandidate && contrastRatio(tileBg, primaryCandidate) >= 2.8
+      ? primaryCandidate
+      : strongCandidate;
+
+  const tileBorder = toRgba(
+    glyphColor,
+    isDark ? 0.24 : 0.22,
+    isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(17, 17, 17, 0.12)"
+  );
+
+  return {
+    tileBg,
+    tileBorder,
+    glyphColor,
+    signature: `${themeId}|${mode}|${tileBg}|${glyphColor}`
+  };
+}
+
+function getSwatchColors(themeObj, isDark, themeApi) {
+  if (!themeObj) {
+    return isDark
+      ? ["#18181b", "#3f3f46", "#52525b", "#e4e4e7"]
+      : ["#f4f4f5", "#d4d4d8", "#a1a1aa", "#18181b"];
+  }
+  const variant = isDark ? themeObj.dark : themeObj.light;
+  const palette = variant?.palette || {};
+  const overrides = variant?.overrides || {};
+  const tokens = themeApi?.resolveVariantTokens ? themeApi.resolveVariantTokens(themeObj, isDark) : null;
+
+  const bg =
+    overrides["background-base"] ||
+    tokens?.["background-base"] ||
+    palette.neutral ||
+    (isDark ? "#1a1a1a" : "#f5f5f5");
+  const primary =
+    palette.primary ||
+    tokens?.["text-interactive-base"] ||
+    (isDark ? "#60a5fa" : "#2563eb");
+  const accent =
+    palette.accent ||
+    palette.interactive ||
+    palette.success ||
+    palette.info ||
+    palette.warning ||
+    primary;
+  const ink =
+    overrides["text-strong"] ||
+    tokens?.["text-strong"] ||
+    palette.ink ||
+    (isDark ? "#f4f4f5" : "#18181b");
+
+  return [bg, primary, accent, ink];
 }
 
 function parseViewBox(raw) {
@@ -122,8 +331,27 @@ export function extractTitlebarSvgSpec() {
   };
 }
 
-export function buildTitlebarIconSvg(variantId, spec = extractTitlebarSvgSpec()) {
+function resolveVariantPalette(variantId) {
+  if (variantId === "theme") {
+    return resolveActiveThemeIconColors();
+  }
   const preset = ICON_VARIANTS[variantId] || ICON_VARIANTS.dark;
+  return {
+    tileBg: preset.tileBg,
+    tileBorder: preset.tileBorder,
+    glyphColor: preset.glyphColor,
+    signature: `${preset.id}|${preset.tileBg}|${preset.glyphColor}`
+  };
+}
+
+export function computeVariantSourceHash(variantId, spec = extractTitlebarSvgSpec()) {
+  if (variantId !== "theme") return spec.hash;
+  const colors = resolveActiveThemeIconColors();
+  return simpleHash(`${spec.hash}|theme|${colors.signature}`);
+}
+
+export function buildTitlebarIconSvg(variantId, spec = extractTitlebarSvgSpec()) {
+  const palette = resolveVariantPalette(variantId);
   const canvasSize = 256;
   const pad = 0;
   const tileSize = canvasSize - pad * 2; // 256 (matches stock icon.ico full-bleed bounds)
@@ -148,13 +376,13 @@ export function buildTitlebarIconSvg(variantId, spec = extractTitlebarSvgSpec())
   const gw = Number(glyphW.toFixed(2));
   const gh = Number(glyphH.toFixed(2));
 
-  const coloredInner = spec.innerXml.replace(/currentColor/gi, preset.glyphColor);
+  const coloredInner = spec.innerXml.replace(/currentColor/gi, palette.glyphColor);
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasSize}" height="${canvasSize}" viewBox="0 0 ${canvasSize} ${canvasSize}" fill="none">`,
-    `<rect x="${pad}" y="${pad}" width="${tileSize}" height="${tileSize}" rx="${tileRx}" ry="${tileRx}" fill="${preset.tileBg}"/>`,
-    `<rect x="${borderInset}" y="${borderInset}" width="${borderSize}" height="${borderSize}" rx="${borderRx}" ry="${borderRx}" fill="none" stroke="${preset.tileBorder}" stroke-width="${strokeWidth}"/>`,
-    `<svg x="${gx}" y="${gy}" width="${gw}" height="${gh}" viewBox="${spec.viewBox}" fill="none" color="${preset.glyphColor}">`,
+    `<rect x="${pad}" y="${pad}" width="${tileSize}" height="${tileSize}" rx="${tileRx}" ry="${tileRx}" fill="${palette.tileBg}"/>`,
+    `<rect x="${borderInset}" y="${borderInset}" width="${borderSize}" height="${borderSize}" rx="${borderRx}" ry="${borderRx}" fill="none" stroke="${palette.tileBorder}" stroke-width="${strokeWidth}"/>`,
+    `<svg x="${gx}" y="${gy}" width="${gw}" height="${gh}" viewBox="${spec.viewBox}" fill="none" color="${palette.glyphColor}">`,
     coloredInner,
     `</svg>`,
     `</svg>`
@@ -204,10 +432,11 @@ async function generateAndUploadVariant(variantId, spec = extractTitlebarSvgSpec
   const api = window.multitoolMod;
   if (!api?.applyRenderedWindowIcon) return null;
   const svgMarkup = buildTitlebarIconSvg(variantId, spec);
+  const sourceHash = computeVariantSourceHash(variantId, spec);
   const frames = await rasterizeSvgToPngFrames(svgMarkup);
   return api.applyRenderedWindowIcon({
     variant: variantId,
-    sourceHash: spec.hash,
+    sourceHash,
     frames
   });
 }
@@ -228,8 +457,70 @@ function waitForTitlebarSvg(timeoutMs = 2000) {
 }
 
 export function initWindowIconSync() {
+  if (window.__multitoolModWindowIconSyncInit) return;
+  window.__multitoolModWindowIconSyncInit = true;
+
   const api = window.multitoolMod;
   if (!api?.getWindowIconState || !api?.applyRenderedWindowIcon) return;
+
+  let currentIconCfg = { enabled: false, variant: "dark" };
+  let lastThemeHash = null;
+  let syncTimer = null;
+  let syncingTheme = false;
+  let resyncQueued = false;
+
+  async function syncThemeVariantNow(force = false) {
+    if (!currentIconCfg.enabled || currentIconCfg.variant !== "theme") return;
+    if (syncingTheme) {
+      resyncQueued = true;
+      return;
+    }
+    syncingTheme = true;
+    try {
+      const spec = extractTitlebarSvgSpec();
+      const nextHash = computeVariantSourceHash("theme", spec);
+      if (!force && nextHash === lastThemeHash) return;
+      await generateAndUploadVariant("theme", spec);
+      lastThemeHash = nextHash;
+    } catch (err) {
+      console.warn("[MultiToolMod] Theme window icon sync failed:", err);
+    } finally {
+      syncingTheme = false;
+      if (resyncQueued) {
+        resyncQueued = false;
+        scheduleThemeSync(false);
+      }
+    }
+  }
+
+  function scheduleThemeSync(force = false) {
+    if (!currentIconCfg.enabled || currentIconCfg.variant !== "theme") return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+      syncTimer = null;
+      void syncThemeVariantNow(force);
+    }, 120);
+  }
+
+  // React live whenever active theme or dark/light color scheme changes
+  window.addEventListener("mtm-theme-changed", () => scheduleThemeSync(false));
+
+  const rootObserver = new MutationObserver(() => scheduleThemeSync(false));
+  rootObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme", "data-color-scheme"]
+  });
+
+  api.onConfigChanged?.((cfg) => {
+    const prev = currentIconCfg;
+    currentIconCfg = {
+      enabled: Boolean(cfg?.windowIcon?.enabled),
+      variant: normalizeVariant(cfg?.windowIcon?.variant)
+    };
+    if (currentIconCfg.enabled && currentIconCfg.variant === "theme" && (!prev.enabled || prev.variant !== "theme")) {
+      scheduleThemeSync(true);
+    }
+  });
 
   void (async () => {
     try {
@@ -237,11 +528,19 @@ export function initWindowIconSync() {
         waitForTitlebarSvg(2000),
         api.getWindowIconState()
       ]);
+      currentIconCfg = {
+        enabled: Boolean(state?.enabled),
+        variant: normalizeVariant(state?.variant)
+      };
       if (!state?.enabled) return;
-      const variant = state.variant === "light" ? "light" : "dark";
+      const variant = currentIconCfg.variant;
+      const expectedHash = computeVariantSourceHash(variant, spec);
       const cached = state.cachedVariants?.[variant];
-      if (!cached?.exists || cached.sourceHash !== spec.hash || !state.applied) {
+      if (!cached?.exists || cached.sourceHash !== expectedHash || !state.applied) {
         await generateAndUploadVariant(variant, spec);
+      }
+      if (variant === "theme") {
+        lastThemeHash = expectedHash;
       }
     } catch (err) {
       console.warn("[MultiToolMod] Startup window icon sync failed:", err);
@@ -276,6 +575,11 @@ function createSwitchButton({ checked, ariaLabel, onToggle }) {
   });
 
   return { el: btn, setChecked };
+}
+
+function buildStripedGradient(colors) {
+  const [c0, c1, c2, c3] = colors;
+  return `linear-gradient(115deg, ${c0} 0% 34%, ${c1} 34% 58%, ${c2} 58% 79%, ${c3} 79% 100%)`;
 }
 
 export function createWindowIconSettingsSection() {
@@ -314,7 +618,10 @@ export function createWindowIconSettingsSection() {
       let busy = false;
       let localError = null;
       let menuOpen = false;
+      let themeMenuOpen = false;
+      let themesLoaded = false;
       let spec = extractTitlebarSvgSpec();
+      const swatchCache = new Map();
 
       const section = document.createElement("div");
       section.className = "mtm-section";
@@ -330,9 +637,11 @@ export function createWindowIconSettingsSection() {
       card.setAttribute("data-variant", "outline");
       section.appendChild(card);
 
-      // Theme selector row (bundled themes unlocked by theme-switcher main plugin)
+      // =======================================================================
+      // 1) Theme Row: 3-way Color Scheme Switcher (System/Light/Dark) + Custom Split Theme Select
+      // =======================================================================
       const themeRow = document.createElement("div");
-      themeRow.className = "mtm-row";
+      themeRow.className = "mtm-row mtm-icon-row";
       themeRow.setAttribute("data-slot", "field");
       themeRow.setAttribute("data-orientation", "horizontal");
 
@@ -349,32 +658,104 @@ export function createWindowIconSettingsSection() {
       themeMain.appendChild(themeTitle);
 
       const themeActions = document.createElement("div");
-      themeActions.className = "mtm-row-actions";
+      themeActions.className = "mtm-row-actions mtm-theme-actions";
       themeActions.setAttribute("data-slot", "field-actions");
 
-      const themeSelect = document.createElement("select");
-      themeSelect.className = "mtm-select mtm-theme-select";
-      themeSelect.setAttribute("aria-label", t("Тема", "Theme"));
+      // 3-position icon-only color scheme switcher (System / Light / Dark)
+      const schemeSegment = document.createElement("div");
+      schemeSegment.className = "mtm-icon-segment mtm-icon-segment-only";
+      schemeSegment.setAttribute("role", "radiogroup");
+      schemeSegment.setAttribute("aria-label", t("Цветовая схема", "Color scheme"));
 
-      function populateThemes() {
+      const schemeButtons = new Map();
+      for (const opt of SCHEME_OPTIONS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mtm-icon-seg-btn mtm-icon-seg-btn-icon";
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("aria-checked", "false");
+        btn.setAttribute("aria-label", opt.title[lang]);
+        btn.title = opt.title[lang];
+        btn.innerHTML = opt.svg;
+        btn.addEventListener("click", () => {
+          const themeApi = window.__multitoolModTheme;
+          if (themeApi?.setColorSchemeSetting) {
+            themeApi.setColorSchemeSetting(opt.id);
+          } else if (themeApi?.setColorScheme && opt.id !== "system") {
+            themeApi.setColorScheme(opt.id);
+          }
+          renderThemeControls();
+        });
+        schemeSegment.appendChild(btn);
+        schemeButtons.set(opt.id, btn);
+      }
+
+      // Custom theme select trigger button
+      const themeTrigger = document.createElement("button");
+      themeTrigger.type = "button";
+      themeTrigger.className = "mtm-theme-trigger";
+      themeTrigger.setAttribute("aria-haspopup", "listbox");
+      themeTrigger.setAttribute("aria-expanded", "false");
+      themeTrigger.setAttribute("aria-label", t("Тема", "Theme"));
+
+      const themeTriggerLabel = document.createElement("span");
+      themeTriggerLabel.className = "mtm-theme-trigger-label";
+
+      const themeTriggerSwatches = document.createElement("span");
+      themeTriggerSwatches.className = "mtm-theme-trigger-swatches";
+      const triggerLightChip = document.createElement("span");
+      triggerLightChip.className = "mtm-swatch-mini";
+      const triggerDarkChip = document.createElement("span");
+      triggerDarkChip.className = "mtm-swatch-mini";
+      themeTriggerSwatches.appendChild(triggerLightChip);
+      themeTriggerSwatches.appendChild(triggerDarkChip);
+
+      const themeTriggerChevron = document.createElement("span");
+      themeTriggerChevron.className = "mtm-theme-trigger-chevron";
+      themeTriggerChevron.innerHTML = CHEVRON_DOWN_SVG;
+
+      themeTrigger.appendChild(themeTriggerLabel);
+      themeTrigger.appendChild(themeTriggerSwatches);
+      themeTrigger.appendChild(themeTriggerChevron);
+
+      // Custom theme dropdown popover (mounted in section, outside .mtm-card overflow:hidden)
+      const themePopover = document.createElement("div");
+      themePopover.className = "mtm-theme-popover";
+      themePopover.setAttribute("role", "listbox");
+      themePopover.setAttribute("aria-label", t("Выбор темы", "Choose theme"));
+      themePopover.hidden = true;
+
+      const themePopoverHead = document.createElement("div");
+      themePopoverHead.className = "mtm-theme-popover-head";
+      themePopoverHead.innerHTML = `
+        <span class="mtm-theme-popover-head-title">${t("Тема", "Theme")}</span>
+        <span class="mtm-theme-popover-head-cols">
+          <span class="mtm-theme-col-hdr" title="${t("Светлый вариант", "Light variant")}">${SUN_MINI_SVG}</span>
+          <span class="mtm-theme-col-hdr" title="${t("Тёмный вариант", "Dark variant")}">${MOON_MINI_SVG}</span>
+        </span>
+      `;
+      const themePopoverList = document.createElement("div");
+      themePopoverList.className = "mtm-theme-popover-list";
+      themePopover.appendChild(themePopoverHead);
+      themePopover.appendChild(themePopoverList);
+
+      function getCurrentThemeSelection() {
         const themeApi = window.__multitoolModTheme;
-        const currentId =
-          themeApi?.themeId?.() ||
-          document.documentElement.dataset.theme ||
-          "gigatool";
+        const activeId = themeApi?.themeId?.() || document.documentElement.dataset.theme || "gigatool";
+        const lightId = themeApi?.lightThemeId?.() || activeId;
+        const darkId = themeApi?.darkThemeId?.() || activeId;
+        const schemeSetting =
+          themeApi?.colorSchemeSetting?.() ||
+          themeApi?.colorScheme?.() ||
+          document.documentElement.dataset.colorScheme ||
+          "dark";
+        const mode = themeApi?.mode?.() || document.documentElement.dataset.colorScheme || "dark";
+        return { activeId, lightId, darkId, schemeSetting, mode };
+      }
 
-        themeSelect.textContent = "";
-
-        if (!themeApi?.ids) {
-          const opt = document.createElement("option");
-          opt.value = currentId;
-          opt.textContent = currentId === "gigatool" ? "MultiTool" : currentId;
-          themeSelect.appendChild(opt);
-          themeSelect.value = currentId;
-          themeSelect.disabled = true;
-          return;
-        }
-
+      function getSortedThemeIds() {
+        const themeApi = window.__multitoolModTheme;
+        if (!themeApi?.ids) return ["gigatool"];
         const allIds = [...themeApi.ids()];
         allIds.sort((a, b) => {
           if (a === "gigatool") return -1;
@@ -383,45 +764,280 @@ export function createWindowIconSettingsSection() {
           const nb = themeApi.name?.(b) || b;
           return na.localeCompare(nb);
         });
-
-        for (const id of allIds) {
-          const opt = document.createElement("option");
-          opt.value = id;
-          opt.textContent = themeApi.name?.(id) || id;
-          themeSelect.appendChild(opt);
-        }
-        themeSelect.disabled = false;
-        themeSelect.value = allIds.includes(currentId) ? currentId : "gigatool";
+        return allIds;
       }
 
-      themeSelect.addEventListener("change", () => {
+      function getThemeDisplayName(id) {
         const themeApi = window.__multitoolModTheme;
-        if (themeApi?.setTheme) {
-          themeApi.setTheme(themeSelect.value);
+        if (themeApi?.name) return themeApi.name(id);
+        return id === "gigatool" ? "MultiTool" : id;
+      }
+
+      function getCachedSwatchColors(id, isDark) {
+        const key = `${id}:${isDark ? "dark" : "light"}`;
+        const hit = swatchCache.get(key);
+        if (hit) return hit;
+        const themeApi = window.__multitoolModTheme;
+        const themeObj = themeApi?.themes?.()?.[id];
+        if (!themeObj) {
+          return getSwatchColors(null, isDark, themeApi);
         }
+        const colors = getSwatchColors(themeObj, isDark, themeApi);
+        swatchCache.set(key, colors);
+        return colors;
+      }
+
+      function ensureAllThemesLoaded() {
+        if (themesLoaded) return;
+        const themeApi = window.__multitoolModTheme;
+        if (!themeApi?.loadThemes) return;
+        themesLoaded = true;
+        void themeApi
+          .loadThemes()
+          .then(() => {
+            swatchCache.clear();
+            renderThemeControls();
+            if (themeMenuOpen) renderThemePopoverList();
+            refreshPreviews();
+          })
+          .catch(() => {
+            themesLoaded = false;
+          });
+      }
+
+      function renderThemePopoverList() {
+        const themeApi = window.__multitoolModTheme;
+        const { lightId, darkId } = getCurrentThemeSelection();
+        const allIds = getSortedThemeIds();
+
+        themePopoverList.textContent = "";
+
+        for (const id of allIds) {
+          const name = getThemeDisplayName(id);
+          const isLightSelected = lightId === id;
+          const isDarkSelected = darkId === id;
+          const isBothSelected = isLightSelected && isDarkSelected;
+
+          const rowEl = document.createElement("div");
+          rowEl.className = "mtm-theme-option";
+          if (isBothSelected) rowEl.classList.add("mtm-theme-option-both");
+          else if (isLightSelected || isDarkSelected) rowEl.classList.add("mtm-theme-option-partial");
+          rowEl.setAttribute("role", "option");
+          rowEl.setAttribute("aria-selected", isBothSelected ? "true" : "false");
+          rowEl.tabIndex = 0;
+
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "mtm-theme-option-name";
+          nameSpan.textContent = name;
+
+          const swatchesWrap = document.createElement("span");
+          swatchesWrap.className = "mtm-theme-option-swatches";
+
+          const makeSwatchBtn = (variantMode) => {
+            const isDark = variantMode === "dark";
+            const isSelected = isDark ? isDarkSelected : isLightSelected;
+            const colors = getCachedSwatchColors(id, isDark);
+
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "mtm-swatch-btn";
+            if (isSelected) btn.classList.add("mtm-swatch-btn-active");
+            btn.setAttribute("data-swatch-mode", variantMode);
+            btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+            btn.setAttribute(
+              "aria-label",
+              isDark
+                ? t(`Тёмная тема: ${name}`, `Dark theme: ${name}`)
+                : t(`Светлая тема: ${name}`, `Light theme: ${name}`)
+            );
+            btn.title = isDark
+              ? t(`Выбрать тёмную: ${name}`, `Use for dark mode: ${name}`)
+              : t(`Выбрать светлую: ${name}`, `Use for light mode: ${name}`);
+
+            const stripe = document.createElement("span");
+            stripe.className = "mtm-swatch-stripe";
+            stripe.style.background = buildStripedGradient(colors);
+            btn.appendChild(stripe);
+
+            btn.addEventListener("click", (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (themeApi?.setVariantTheme) {
+                themeApi.setVariantTheme(variantMode, id);
+              } else if (themeApi?.setTheme) {
+                themeApi.setTheme(id);
+              }
+              renderThemeControls();
+              renderThemePopoverList();
+            });
+
+            return btn;
+          };
+
+          swatchesWrap.appendChild(makeSwatchBtn("light"));
+          swatchesWrap.appendChild(makeSwatchBtn("dark"));
+
+          rowEl.appendChild(nameSpan);
+          rowEl.appendChild(swatchesWrap);
+
+          const selectBoth = () => {
+            if (themeApi?.setBothThemes) {
+              themeApi.setBothThemes(id);
+            } else if (themeApi?.setTheme) {
+              themeApi.setTheme(id);
+            }
+            renderThemeControls();
+            closeThemePopover();
+          };
+
+          rowEl.addEventListener("click", selectBoth);
+          rowEl.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              selectBoth();
+            }
+          });
+
+          themePopoverList.appendChild(rowEl);
+        }
+      }
+
+      function renderThemeControls() {
+        const themeApi = window.__multitoolModTheme;
+        const { lightId, darkId, schemeSetting } = getCurrentThemeSelection();
+
+        // Update 3-way color scheme switcher
+        for (const [schemeId, btn] of schemeButtons) {
+          const active = schemeSetting === schemeId;
+          btn.setAttribute("aria-checked", active ? "true" : "false");
+          btn.classList.toggle("mtm-icon-seg-btn-active", active);
+          btn.disabled = !themeApi;
+        }
+
+        // Update custom trigger button label & dual mini swatches
+        const lightName = getThemeDisplayName(lightId);
+        const darkName = getThemeDisplayName(darkId);
+        if (lightId === darkId) {
+          themeTriggerLabel.textContent = lightName;
+          themeTrigger.title = lightName;
+        } else {
+          themeTriggerLabel.textContent = `${lightName} / ${darkName}`;
+          themeTrigger.title = t(
+            `Светлая: ${lightName} · Тёмная: ${darkName}`,
+            `Light: ${lightName} · Dark: ${darkName}`
+          );
+        }
+
+        const lightColors = getCachedSwatchColors(lightId, false);
+        const darkColors = getCachedSwatchColors(darkId, true);
+        triggerLightChip.style.background = buildStripedGradient(lightColors);
+        triggerLightChip.title = t(`Светлая: ${lightName}`, `Light: ${lightName}`);
+        triggerDarkChip.style.background = buildStripedGradient(darkColors);
+        triggerDarkChip.title = t(`Тёмная: ${darkName}`, `Dark: ${darkName}`);
+        themeTrigger.disabled = !themeApi?.ids;
+      }
+
+      function positionThemePopover() {
+        const trigRect = themeTrigger.getBoundingClientRect();
+        const secRect = section.getBoundingClientRect();
+        const popW = Math.max(themePopover.offsetWidth || 292, trigRect.width);
+        const gap = 6;
+        const spaceBelow = window.innerHeight - trigRect.bottom - gap - 16;
+        const spaceAbove = trigRect.top - gap - 16;
+        const openBelow = spaceBelow >= 200 || spaceBelow >= spaceAbove;
+        const availH = Math.max(150, Math.min(360, openBelow ? spaceBelow : spaceAbove));
+
+        themePopover.style.maxHeight = `${Math.round(availH)}px`;
+        const popH = Math.min(themePopover.offsetHeight || availH, availH);
+        const maxLeft = Math.max(0, secRect.width - popW);
+        const left = Math.max(0, Math.min(trigRect.right - secRect.left - popW, maxLeft));
+        const top = openBelow
+          ? trigRect.bottom - secRect.top + gap
+          : Math.max(0, trigRect.top - secRect.top - popH - gap);
+
+        themePopover.style.left = `${Math.round(left)}px`;
+        themePopover.style.top = `${Math.round(top)}px`;
+      }
+
+      function onThemeDocPointerDown(ev) {
+        if (!themeMenuOpen) return;
+        if (themePopover.contains(ev.target) || themeTrigger.contains(ev.target)) return;
+        closeThemePopover();
+      }
+
+      function onThemeDocKeyDown(ev) {
+        if (!themeMenuOpen) return;
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeThemePopover();
+          themeTrigger.focus();
+        }
+      }
+
+      function onThemeWindowResize() {
+        if (themeMenuOpen) positionThemePopover();
+      }
+
+      function openThemePopover() {
+        if (themeMenuOpen) return;
+        closeMenu();
+        ensureAllThemesLoaded();
+        themeMenuOpen = true;
+        themeTrigger.setAttribute("aria-expanded", "true");
+        themeTrigger.classList.add("mtm-theme-trigger-open");
+        renderThemePopoverList();
+        themePopover.hidden = false;
+        positionThemePopover();
+        // Scroll first selected option into view smoothly
+        const activeOpt = themePopoverList.querySelector(".mtm-theme-option-both, .mtm-theme-option-partial");
+        activeOpt?.scrollIntoView?.({ block: "nearest" });
+        document.addEventListener("pointerdown", onThemeDocPointerDown, true);
+        document.addEventListener("keydown", onThemeDocKeyDown, true);
+        window.addEventListener("resize", onThemeWindowResize);
+      }
+
+      function closeThemePopover() {
+        if (!themeMenuOpen) return;
+        themeMenuOpen = false;
+        themeTrigger.setAttribute("aria-expanded", "false");
+        themeTrigger.classList.remove("mtm-theme-trigger-open");
+        themePopover.hidden = true;
+        document.removeEventListener("pointerdown", onThemeDocPointerDown, true);
+        document.removeEventListener("keydown", onThemeDocKeyDown, true);
+        window.removeEventListener("resize", onThemeWindowResize);
+      }
+
+      themeTrigger.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (themeMenuOpen) closeThemePopover();
+        else openThemePopover();
       });
 
+      const handleExternalThemeChange = () => {
+        renderThemeControls();
+        if (themeMenuOpen) renderThemePopoverList();
+        refreshPreviews();
+      };
+      window.addEventListener("mtm-theme-changed", handleExternalThemeChange);
+
       const themeAttrObserver = new MutationObserver(() => {
-        const activeId =
-          window.__multitoolModTheme?.themeId?.() ||
-          document.documentElement.dataset.theme;
-        if (activeId && themeSelect.value !== activeId) {
-          themeSelect.value = activeId;
-        }
+        handleExternalThemeChange();
       });
       themeAttrObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ["data-theme"]
+        attributeFilter: ["data-theme", "data-color-scheme"]
       });
 
-      populateThemes();
-
-      themeActions.appendChild(themeSelect);
+      themeActions.appendChild(schemeSegment);
+      themeActions.appendChild(themeTrigger);
       themeRow.appendChild(themeMain);
       themeRow.appendChild(themeActions);
       card.appendChild(themeRow);
 
-      // Single compact row: label + variant switcher + switch + 3-dots menu
+      // =======================================================================
+      // 2) Window Icon Row: Icon-only 3-way Switcher (Dark / Light / Auto Theme) + Toggle + Menu
+      // =======================================================================
       const row = document.createElement("div");
       row.className = "mtm-row mtm-icon-row";
       row.setAttribute("data-slot", "field");
@@ -449,21 +1065,23 @@ export function createWindowIconSettingsSection() {
       rowActions.className = "mtm-row-actions mtm-icon-actions";
       rowActions.setAttribute("data-slot", "field-actions");
 
-      // Compact segmented variant switcher (Dark / Light)
+      // Icon-only segmented variant switcher (Dark / Light / Auto from current theme)
       const segment = document.createElement("div");
-      segment.className = "mtm-icon-segment";
+      segment.className = "mtm-icon-segment mtm-icon-segment-only";
       segment.setAttribute("role", "radiogroup");
       segment.setAttribute("aria-label", t("Стиль иконки", "Icon style"));
 
       const variantButtons = new Map();
 
-      for (const variantKey of ["dark", "light"]) {
+      for (const variantKey of VARIANT_KEYS) {
         const preset = ICON_VARIANTS[variantKey];
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "mtm-icon-seg-btn";
+        btn.className = "mtm-icon-seg-btn mtm-icon-seg-btn-icon";
+        if (variantKey === "theme") btn.classList.add("mtm-icon-seg-btn-theme");
         btn.setAttribute("role", "radio");
         btn.setAttribute("aria-checked", "false");
+        btn.setAttribute("aria-label", preset.title[lang]);
         btn.setAttribute("data-variant-id", variantKey);
         btn.title = preset.title[lang];
 
@@ -472,12 +1090,14 @@ export function createWindowIconSettingsSection() {
         img.alt = "";
         img.width = 18;
         img.height = 18;
-
-        const label = document.createElement("span");
-        label.textContent = preset.title[lang];
-
         btn.appendChild(img);
-        btn.appendChild(label);
+
+        if (variantKey === "theme") {
+          const autoDot = document.createElement("span");
+          autoDot.className = "mtm-icon-theme-dot";
+          autoDot.setAttribute("aria-hidden", "true");
+          btn.appendChild(autoDot);
+        }
 
         btn.addEventListener("click", () => {
           void handleSelectVariant(variantKey);
@@ -510,8 +1130,6 @@ export function createWindowIconSettingsSection() {
         </svg>
       `;
 
-      // Dropdown menu mounted directly in section (outside .mtm-card overflow:hidden,
-      // inside [role="dialog"], immune to dialog will-change:transform fixed-position shift)
       const menuEl = document.createElement("div");
       menuEl.className = "mtm-menu";
       menuEl.setAttribute("role", "menu");
@@ -588,6 +1206,7 @@ export function createWindowIconSettingsSection() {
 
       function openMenu() {
         if (menuOpen) return;
+        closeThemePopover();
         menuOpen = true;
         menuBtn.setAttribute("aria-expanded", "true");
         menuBtn.classList.add("mtm-icon-menu-btn-open");
@@ -623,7 +1242,9 @@ export function createWindowIconSettingsSection() {
       row.appendChild(rowActions);
       card.appendChild(row);
 
-      // Mini-toolbars toggle row (enabled by default)
+      // =======================================================================
+      // 3) Mini-toolbars toggle row (enabled by default)
+      // =======================================================================
       const miniRow = document.createElement("div");
       miniRow.className = "mtm-row";
       miniRow.setAttribute("data-slot", "field");
@@ -649,7 +1270,7 @@ export function createWindowIconSettingsSection() {
         checked: true,
         ariaLabel: t("Мини-тулбары", "Mini toolbars"),
         onToggle: (nextEnabled) => {
-          void handleMiniToolbarsToggle(nextEnabled);
+          void handleAppearanceToggle("miniToolbars", nextEnabled);
         }
       });
 
@@ -658,7 +1279,9 @@ export function createWindowIconSettingsSection() {
       miniRow.appendChild(miniActions);
       card.appendChild(miniRow);
 
-      // Header wordmark toggle row (enabled by default)
+      // =======================================================================
+      // 4) Header wordmark toggle row (enabled by default)
+      // =======================================================================
       const wordmarkRow = document.createElement("div");
       wordmarkRow.className = "mtm-row";
       wordmarkRow.setAttribute("data-slot", "field");
@@ -693,12 +1316,13 @@ export function createWindowIconSettingsSection() {
       wordmarkRow.appendChild(wordmarkActions);
       card.appendChild(wordmarkRow);
 
+      section.appendChild(themePopover);
       section.appendChild(menuEl);
       parent.appendChild(section);
 
       function refreshPreviews() {
         spec = extractTitlebarSvgSpec();
-        for (const variantKey of ["dark", "light"]) {
+        for (const variantKey of VARIANT_KEYS) {
           const entry = variantButtons.get(variantKey);
           if (!entry) continue;
           const svg = buildTitlebarIconSvg(variantKey, spec);
@@ -709,7 +1333,7 @@ export function createWindowIconSettingsSection() {
       function render() {
         const w = config.windowIcon || {};
         const enabled = Boolean(w.enabled);
-        const variant = w.variant === "light" ? "light" : "dark";
+        const variant = normalizeVariant(w.variant);
 
         masterSwitch.setChecked(enabled);
         masterSwitch.el.disabled = busy;
@@ -719,7 +1343,7 @@ export function createWindowIconSettingsSection() {
 
         segment.classList.toggle("mtm-master-off", !enabled);
 
-        for (const variantKey of ["dark", "light"]) {
+        for (const variantKey of VARIANT_KEYS) {
           const entry = variantButtons.get(variantKey);
           if (!entry) continue;
           const selected = variantKey === variant;
@@ -744,14 +1368,11 @@ export function createWindowIconSettingsSection() {
         render();
       }
 
-      async function handleMiniToolbarsToggle(nextEnabled) {
-        await handleAppearanceToggle("miniToolbars", nextEnabled);
-      }
-
       async function ensureVariantGenerated(variantKey, { force = false } = {}) {
         spec = extractTitlebarSvgSpec();
+        const expectedHash = computeVariantSourceHash(variantKey, spec);
         const cached = iconState.cachedVariants?.[variantKey];
-        if (!force && cached?.exists && cached.sourceHash === spec.hash) {
+        if (!force && cached?.exists && cached.sourceHash === expectedHash) {
           return;
         }
         const nextState = await generateAndUploadVariant(variantKey, spec);
@@ -764,7 +1385,7 @@ export function createWindowIconSettingsSection() {
         localError = null;
         render();
         try {
-          const variant = config.windowIcon?.variant === "light" ? "light" : "dark";
+          const variant = normalizeVariant(config.windowIcon?.variant);
           if (nextEnabled) {
             await ensureVariantGenerated(variant);
           }
@@ -807,7 +1428,7 @@ export function createWindowIconSettingsSection() {
         render();
         try {
           const currentSpec = extractTitlebarSvgSpec();
-          for (const v of ["dark", "light"]) {
+          for (const v of VARIANT_KEYS) {
             const nextState = await generateAndUploadVariant(v, currentSpec);
             if (nextState) iconState = nextState;
           }
@@ -819,6 +1440,8 @@ export function createWindowIconSettingsSection() {
         }
       }
 
+      ensureAllThemesLoaded();
+      renderThemeControls();
       refreshPreviews();
       render();
 
@@ -852,8 +1475,11 @@ export function createWindowIconSettingsSection() {
       }
 
       return () => {
+        window.removeEventListener("mtm-theme-changed", handleExternalThemeChange);
         themeAttrObserver.disconnect();
+        closeThemePopover();
         closeMenu();
+        themePopover.remove();
         menuEl.remove();
         for (const fn of unsubs) fn();
       };

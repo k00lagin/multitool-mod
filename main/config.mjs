@@ -108,7 +108,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   windowIcon: {
     // Replace window/taskbar icon at runtime using the titlebar SVG mark
     enabled: false,
-    // Style preset matching MultiTool's titlebar in dark or light theme ("dark" | "light")
+    // Style preset: "dark" | "light" | "theme" (auto-matches current theme colors)
     variant: "dark"
   },
   devtools: {
@@ -173,7 +173,7 @@ function normalizeConfig(raw) {
 
   const w = raw.windowIcon && typeof raw.windowIcon === "object" ? raw.windowIcon : {};
   base.windowIcon.enabled = w.enabled === true;
-  if (w.variant === "dark" || w.variant === "light") {
+  if (w.variant === "dark" || w.variant === "light" || w.variant === "theme") {
     base.windowIcon.variant = w.variant;
   }
 

@@ -3,7 +3,7 @@ import path from "node:path";
 import { app, BrowserWindow, nativeImage, shell } from "electron";
 import { getAppUserDataDir } from "../config.mjs";
 
-const VALID_VARIANTS = new Set(["dark", "light"]);
+const VALID_VARIANTS = new Set(["dark", "light", "theme"]);
 const ICONS_DIR_NAME = "multitool-mod-icons";
 const META_FILENAME = "meta.json";
 
