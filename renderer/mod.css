@@ -1728,25 +1728,45 @@ html[data-mtm-header-wordmark="true"] [data-component="window-strip"] [data-comp
   flex-shrink: 0;
 }
 
-/* Subtle computer label under remote chat title in the sidebar (T3 Code reference) */
-.mtm-remote-session-link {
+/* Two-line remote chat row in the sidebar: brighter title on top, muted device below */
+[data-mtm-remote-link="true"] {
+  display: flex !important;
   flex-wrap: wrap !important;
   align-items: center !important;
+  align-content: center !important;
+  row-gap: 1px;
+  padding-top: 6px !important;
+  padding-bottom: 6px !important;
 }
 
-.mtm-sidebar-host-row {
-  flex: 0 0 100%;
-  display: inline-flex;
+/* Non-zero flex-basis forces flex-wrap to place the 100%-wide host row on a dedicated second line */
+[data-mtm-remote-link="true"] [data-row-title] {
+  flex: 1 1 1px !important;
+  min-width: 0 !important;
+  color: var(--deslop-primary, var(--foreground)) !important;
+  font-weight: 500;
+  line-height: 18px !important;
+}
+
+[data-mtm-remote-link="true"] .mtm-sidebar-host-row {
+  flex: 0 0 100% !important;
+  width: 100%;
+  max-width: 100%;
+  display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
-  margin-top: 2px;
-  color: var(--text-weak, var(--muted-foreground));
+  margin-top: 1px;
+  color: var(--deslop-primary-50, var(--text-weak, var(--muted-foreground)));
   font-family: var(--font-family-sans);
   font-size: 11.5px;
   font-weight: 400;
-  line-height: 14px;
-  opacity: 0.78;
+  line-height: 15px;
+  letter-spacing: 0.005em;
+}
+
+[data-mtm-remote-session="true"]:is([data-selected], :has(.active)) .mtm-sidebar-host-row {
+  color: var(--deslop-primary-60, var(--text-weak, var(--muted-foreground)));
 }
 
 .mtm-sidebar-host-icon {
@@ -1754,7 +1774,7 @@ html[data-mtm-header-wordmark="true"] [data-component="window-strip"] [data-comp
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  opacity: 0.85;
+  opacity: 0.8;
 }
 
 .mtm-sidebar-host-name {
@@ -1762,4 +1782,9 @@ html[data-mtm-header-wordmark="true"] [data-component="window-strip"] [data-comp
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Hide remote chats whose remote device is currently unreachable */
+[data-mtm-remote-unavailable="true"] {
+  display: none !important;
 }

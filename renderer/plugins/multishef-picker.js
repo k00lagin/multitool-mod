@@ -122,7 +122,7 @@ function networkBadgeLabel(kind) {
 }
 
 const DESKTOP_SVG = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 13.5h5M8 11v2.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`;
-const SERVER_SVG = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><rect x="2" y="2.25" width="12" height="4.75" rx="1.25" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="12" height="4.75" rx="1.25" stroke="currentColor" stroke-width="1.3"/><circle cx="4.5" cy="4.6" r="0.7" fill="currentColor"/><circle cx="4.5" cy="11.4" r="0.7" fill="currentColor"/></svg>`;
+const SERVER_SVG = `<svg viewBox="0 0 16 16" width="11" height="11" fill="none" aria-hidden="true"><rect x="2" y="2.25" width="12" height="4.75" rx="1.25" stroke="currentColor" stroke-width="1.35"/><rect x="2" y="9" width="12" height="4.75" rx="1.25" stroke="currentColor" stroke-width="1.35"/><circle cx="4.5" cy="4.6" r="0.7" fill="currentColor"/><circle cx="4.5" cy="11.4" r="0.7" fill="currentColor"/></svg>`;
 const REMOTE_SVG = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><rect x="2" y="2.25" width="12" height="4.75" rx="1.25" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="12" height="4.75" rx="1.25" stroke="currentColor" stroke-width="1.3"/><circle cx="4.5" cy="4.6" r="0.7" fill="currentColor"/><circle cx="4.5" cy="11.4" r="0.7" fill="currentColor"/></svg>`;
 const CHEVRON_SVG = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const CHECK_SVG = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -139,9 +139,11 @@ export function initMultishefPicker() {
       enabled: false,
       defaultTargetId: "local",
       peers: [],
+      peersProbed: false,
       sessionHosts: {}
     }
   };
+  let sharingStateLoaded = false;
 
   // Synchronous local cache of sessionID -> { peerId, url, name, directory, boundAt }
   let sessionHosts = loadLocalSessionHosts();
@@ -154,6 +156,15 @@ export function initMultishefPicker() {
   let switchingDepth = 0;
   let routerUnsub = null;
   let startupRouteSynced = false;
+
+  // Startup / unreachable remote chat recovery state
+  let recoveryToken = 0;
+  let startupRemoteCandidate = null;
+  let startupResolveInFlight = false;
+  let startupFallbackPending = false;
+  let startupFallbackToken = 0;
+  let startupFallbackDeadline = 0;
+  let startupFallbackTimer = null;
 
   let popoverEl = null;
   let popoverAnchor = null;
@@ -233,6 +244,75 @@ export function initMultishefPicker() {
     return curUrl === normalizeUrl(host.url);
   }
 
+  function bumpSessionVisibility() {
+    try {
+      window.dispatchEvent(new CustomEvent("mtm-session-visibility-changed"));
+    } catch {
+    }
+  }
+
+  function isHostAvailable(host) {
+    if (!host) return true;
+    if (!sharingStateLoaded) return false;
+    if (!sharingState?.multishef?.enabled) return false;
+    const peer = host.peer || findPeerByIdOrUrl(host.peerId, host.url);
+    if (!peer) return false;
+    return peer.live?.status === "online";
+  }
+
+  function isSessionAvailable(sessionId) {
+    return isHostAvailable(getSessionHost(sessionId));
+  }
+
+  function markPeerStatusLocally(peerId, url, status, extra = {}) {
+    const peers = sharingState?.multishef?.peers;
+    if (!Array.isArray(peers) || peers.length === 0) return;
+    const norm = normalizeUrl(url);
+    let updated = false;
+    for (const peer of peers) {
+      if ((peerId && peer.id === peerId) || (norm && normalizeUrl(peer.url) === norm)) {
+        const prevStatus = peer.live?.status;
+        peer.live = {
+          ...(peer.live || {}),
+          ...extra,
+          status,
+          checkedAt: Date.now()
+        };
+        if (prevStatus !== status) updated = true;
+      }
+    }
+    if (updated) {
+      bumpSessionVisibility();
+      scheduleSync();
+    }
+  }
+
+  function clearStartupFallback() {
+    startupFallbackPending = false;
+    if (startupFallbackTimer) {
+      clearInterval(startupFallbackTimer);
+      startupFallbackTimer = null;
+    }
+  }
+
+  function cancelStartupRecovery() {
+    recoveryToken += 1;
+    startupRemoteCandidate = null;
+    clearStartupFallback();
+  }
+
+  function setRouteSilently(targetRoute, { replace = true, scroll = false } = {}) {
+    const router = getRouterApi();
+    if (!router || typeof router.set !== "function" || !targetRoute) return;
+    if (getCurrentRoute() === targetRoute) return;
+    switchingDepth += 1;
+    try {
+      router.set({ value: targetRoute, replace, scroll });
+    } finally {
+      switchingDepth = Math.max(0, switchingDepth - 1);
+    }
+  }
+
   function bindSessionLocallyAndPersist(sessionId, hostInfo, directory) {
     if (!sessionId || !hostInfo?.url) return;
     const normUrl = normalizeUrl(hostInfo.url);
@@ -296,14 +376,14 @@ export function initMultishefPicker() {
     }
   }
 
-  function switchServerAndNavigate(targetRoute, host) {
+  function switchServerAndNavigate(targetRoute, host, { replace = false, scroll = true } = {}) {
     const srv = getServerApi();
     const router = getRouterApi();
     if (!srv) return;
 
     if (isCurrentServerMatching(host)) {
       if (router && targetRoute && getCurrentRoute() !== targetRoute) {
-        router.set({ value: targetRoute, replace: false, scroll: true });
+        setRouteSilently(targetRoute, { replace, scroll });
       }
       scheduleSync();
       return;
@@ -321,7 +401,7 @@ export function initMultishefPicker() {
       queueMicrotask(() => {
         try {
           if (router && targetRoute && targetRoute !== "/") {
-            router.set({ value: targetRoute, replace: false, scroll: true });
+            router.set({ value: targetRoute, replace, scroll });
           }
         } finally {
           switchingDepth = Math.max(0, switchingDepth - 1);
@@ -331,9 +411,161 @@ export function initMultishefPicker() {
     }
   }
 
+  function findFirstAvailableSidebarChat() {
+    const rows = document.querySelectorAll("[data-session-id]");
+    for (const row of rows) {
+      if (row.getAttribute("data-mtm-remote-unavailable") === "true") continue;
+      if (row.closest('[aria-hidden="true"]')) continue;
+      const sessionId = row.getAttribute("data-session-id");
+      if (!sessionId || !isSessionAvailable(sessionId)) continue;
+      const link = row.querySelector('a[href*="/session/"]') || row.querySelector("a");
+      const href = link?.getAttribute("href");
+      if (!href || !parseSessionRoute(href)) continue;
+      return {
+        href,
+        sessionId,
+        host: getSessionHost(sessionId)
+      };
+    }
+    return null;
+  }
+
+  function tryNavigateToFirstAvailableChat() {
+    if (!startupFallbackPending || startupFallbackToken !== recoveryToken) return false;
+    if (Date.now() > startupFallbackDeadline) {
+      clearStartupFallback();
+      return false;
+    }
+    const first = findFirstAvailableSidebarChat();
+    if (!first) return false;
+
+    clearStartupFallback();
+    explicitHomeTarget = null;
+    switchServerAndNavigate(first.href, first.host, { replace: true, scroll: false });
+    return true;
+  }
+
+  function requestFallbackToFirstAvailableChat() {
+    const token = ++recoveryToken;
+    startupRemoteCandidate = null;
+    clearStartupFallback();
+
+    const srv = getServerApi();
+    if (srv && !srv.isLocal?.()) {
+      activateServerForHost(null);
+    }
+
+    const curParsed = parseSessionRoute(getCurrentRoute());
+    if (curParsed && !isSessionAvailable(curParsed.sessionId)) {
+      setRouteSilently("/", { replace: true, scroll: false });
+    }
+
+    startupFallbackPending = true;
+    startupFallbackToken = token;
+    startupFallbackDeadline = Date.now() + 8000;
+
+    if (!tryNavigateToFirstAvailableChat()) {
+      startupFallbackTimer = setInterval(() => {
+        if (!startupFallbackPending || startupFallbackToken !== recoveryToken) {
+          clearStartupFallback();
+          return;
+        }
+        if (tryNavigateToFirstAvailableChat() || Date.now() > startupFallbackDeadline) {
+          clearStartupFallback();
+        }
+      }, 150);
+    }
+  }
+
+  async function resolveStartupRemoteCandidate() {
+    if (!startupRemoteCandidate || !sharingStateLoaded || startupResolveInFlight) return;
+    const candidate = startupRemoteCandidate;
+    if (candidate.token !== recoveryToken) {
+      startupRemoteCandidate = null;
+      return;
+    }
+
+    startupResolveInFlight = true;
+    try {
+      const host = getSessionHost(candidate.sessionId);
+      if (!sharingState?.multishef?.enabled || !host?.peer) {
+        startupRemoteCandidate = null;
+        if (candidate.token === recoveryToken) {
+          requestFallbackToFirstAvailableChat();
+        }
+        return;
+      }
+
+      const status = host.peer.live?.status;
+      if (status === "online") {
+        startupRemoteCandidate = null;
+        if (candidate.token === recoveryToken) {
+          switchServerAndNavigate(candidate.route, host, { replace: true, scroll: false });
+        }
+        return;
+      }
+
+      if (status === "offline" || status === "unauthorized") {
+        startupRemoteCandidate = null;
+        if (candidate.token === recoveryToken) {
+          requestFallbackToFirstAvailableChat();
+        }
+        return;
+      }
+
+      // Status is still "unknown" — probe this peer directly before deciding
+      const res = await api.probeSharingPeer?.({
+        peerId: host.peer.id,
+        url: host.url,
+        token: host.token,
+        timeoutMs: 2500
+      }).catch(() => null);
+
+      if (candidate.token !== recoveryToken) return;
+      startupRemoteCandidate = null;
+
+      if (res?.ok) {
+        markPeerStatusLocally(host.peer.id, host.url, "online", res);
+        switchServerAndNavigate(candidate.route, getSessionHost(candidate.sessionId) || host, {
+          replace: true,
+          scroll: false
+        });
+      } else {
+        markPeerStatusLocally(host.peer.id, host.url, res?.status || "offline", res || { ok: false });
+        requestFallbackToFirstAvailableChat();
+      }
+    } finally {
+      startupResolveInFlight = false;
+    }
+  }
+
   // Exposed for `index-*.js` cross-host guards (settleHomeChatDirectory & pinnedSessions)
   window.__multitoolModIsSessionOnCurrentServer = (sessionId) => {
     return isCurrentServerMatching(getSessionHost(sessionId));
+  };
+
+  // Exposed for `index-*.js` reactive sidebar filtering (hides chats of unreachable remote peers)
+  window.__multitoolModIsSessionVisible = (sessionId) => {
+    return isSessionAvailable(sessionId);
+  };
+
+  // Exposed for `index-*.js` ConnectionGate fallback if a remote HTTP server fails startup health check
+  window.__multitoolModOnRemoteUnreachable = (serverConn) => {
+    window.__multitoolModPendingRemoteFallback = false;
+    const url = normalizeUrl(serverConn?.http?.url);
+    const peer = url ? findPeerByIdOrUrl(null, url) : null;
+    if (url || peer) {
+      markPeerStatusLocally(peer?.id || null, peer?.url || url, "offline", { ok: false });
+      if (peer?.id) {
+        void api.probeSharingPeer?.({
+          peerId: peer.id,
+          url: peer.url,
+          token: peer.token,
+          timeoutMs: 2500
+        }).catch(() => {});
+      }
+    }
+    requestFallbackToFirstAvailableChat();
   };
 
   // Exposed for `index-*.js` right after `client2.session.create(...)` succeeds
@@ -348,6 +580,7 @@ export function initMultishefPicker() {
     if (!curUrl) return;
     pendingRemoteDirs.delete(curUrl);
     const peer = findPeerByIdOrUrl(null, curUrl);
+    markPeerStatusLocally(peer?.id || null, peer?.url || curUrl, "online", { ok: true });
     bindSessionLocallyAndPersist(
       created.id,
       {
@@ -357,6 +590,7 @@ export function initMultishefPicker() {
       },
       sessionDirectory || created.directory || null
     );
+    bumpSessionVisibility();
     scheduleSync();
   };
 
@@ -404,13 +638,30 @@ export function initMultishefPicker() {
 
   function selectNewChatLocal() {
     closePopover();
+    cancelStartupRecovery();
     explicitHomeTarget = "local";
     switchServerAndNavigate("/", null);
   }
 
-  function selectNewChatPeer(peer) {
+  async function selectNewChatPeer(peer) {
     if (!peer?.url) return;
     closePopover();
+    cancelStartupRecovery();
+
+    if (peer.live?.status === "offline" || peer.live?.status === "unauthorized") {
+      const res = await api.probeSharingPeer?.({
+        peerId: peer.id,
+        url: peer.url,
+        token: peer.token || "",
+        timeoutMs: 2500
+      }).catch(() => null);
+      if (!res?.ok) {
+        markPeerStatusLocally(peer.id, peer.url, res?.status || "offline", res || { ok: false });
+        return;
+      }
+      markPeerStatusLocally(peer.id, peer.url, "online", res);
+    }
+
     explicitHomeTarget = peer.id;
     switchServerAndNavigate("/", {
       kind: "remote",
@@ -431,11 +682,17 @@ export function initMultishefPicker() {
     if (parsed) {
       explicitHomeTarget = null;
       const desiredHost = getSessionHost(parsed.sessionId);
+      if (desiredHost && !isHostAvailable(desiredHost)) {
+        requestFallbackToFirstAvailableChat();
+        return;
+      }
+      cancelStartupRecovery();
       if (!isCurrentServerMatching(desiredHost)) {
         switchServerAndNavigate(nextRoute, desiredHost);
         return;
       }
     } else if (nextRoute === "/") {
+      cancelStartupRecovery();
       // Opening "New Chat" resets back to local machine by default unless the user
       // just explicitly chose a target in the New Chat picker.
       const srv = getServerApi();
@@ -443,6 +700,8 @@ export function initMultishefPicker() {
         switchServerAndNavigate("/", null);
         return;
       }
+    } else {
+      cancelStartupRecovery();
     }
 
     scheduleSync();
@@ -467,15 +726,43 @@ export function initMultishefPicker() {
     if (!srv || !router) return;
     startupRouteSynced = true;
 
+    if (window.__multitoolModPendingRemoteFallback) {
+      window.__multitoolModPendingRemoteFallback = false;
+      requestFallbackToFirstAvailableChat();
+      scheduleSync();
+      return;
+    }
+
     const currentRoute = getCurrentRoute();
     const parsed = parseSessionRoute(currentRoute);
     if (parsed) {
       const desiredHost = getSessionHost(parsed.sessionId);
-      if (!isCurrentServerMatching(desiredHost)) {
-        switchServerAndNavigate(currentRoute, desiredHost);
+      if (desiredHost) {
+        if (isHostAvailable(desiredHost)) {
+          if (!isCurrentServerMatching(desiredHost)) {
+            switchServerAndNavigate(currentRoute, desiredHost, { replace: true, scroll: false });
+          }
+        } else {
+          // Never switch to an unverified/unreachable remote server before checking availability
+          // (otherwise ConnectionGate blocks startup with the "Could not reach <peer>" screen).
+          const token = ++recoveryToken;
+          startupRemoteCandidate = {
+            token,
+            route: currentRoute,
+            sessionId: parsed.sessionId,
+            host: desiredHost
+          };
+          if (!srv.isLocal?.()) {
+            activateServerForHost(null);
+          }
+          setRouteSilently("/", { replace: true, scroll: false });
+          void resolveStartupRemoteCandidate();
+        }
+      } else if (!srv.isLocal?.()) {
+        switchServerAndNavigate(currentRoute, null, { replace: true, scroll: false });
       }
     } else if (currentRoute === "/" && !explicitHomeTarget && !srv.isLocal?.()) {
-      switchServerAndNavigate("/", null);
+      switchServerAndNavigate("/", null, { replace: true, scroll: false });
     }
     scheduleSync();
   }
@@ -521,6 +808,14 @@ export function initMultishefPicker() {
           }
         }
       }
+
+      if (desiredHost && !isHostAvailable(desiredHost)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+
+      cancelStartupRecovery();
 
       if (!isCurrentServerMatching(desiredHost)) {
         ev.preventDefault();
@@ -802,11 +1097,28 @@ export function initMultishefPicker() {
 
       if (!host) {
         if (existingBadge) existingBadge.remove();
+        if (row.hasAttribute("data-mtm-remote-session")) row.removeAttribute("data-mtm-remote-session");
+        if (row.hasAttribute("data-mtm-remote-unavailable")) row.removeAttribute("data-mtm-remote-unavailable");
+        if (link.hasAttribute("data-mtm-remote-link")) link.removeAttribute("data-mtm-remote-link");
         link.classList.remove("mtm-remote-session-link");
         continue;
       }
 
-      link.classList.add("mtm-remote-session-link");
+      const available = isHostAvailable(host);
+      if (!available) {
+        if (row.getAttribute("data-mtm-remote-unavailable") !== "true") {
+          row.setAttribute("data-mtm-remote-unavailable", "true");
+        }
+      } else if (row.hasAttribute("data-mtm-remote-unavailable")) {
+        row.removeAttribute("data-mtm-remote-unavailable");
+      }
+
+      if (row.getAttribute("data-mtm-remote-session") !== "true") {
+        row.setAttribute("data-mtm-remote-session", "true");
+      }
+      if (link.getAttribute("data-mtm-remote-link") !== "true") {
+        link.setAttribute("data-mtm-remote-link", "true");
+      }
 
       let badge = existingBadge;
       if (!badge) {
@@ -815,11 +1127,16 @@ export function initMultishefPicker() {
         badge.setAttribute("data-mtm-host-badge", "true");
         badge.innerHTML = `<span class="mtm-sidebar-host-icon">${SERVER_SVG}</span><span class="mtm-sidebar-host-name"></span>`;
         link.appendChild(badge);
+      } else if (link.lastElementChild !== badge) {
+        link.appendChild(badge);
       }
 
       const nameEl = badge.querySelector(".mtm-sidebar-host-name");
       if (nameEl && nameEl.textContent !== host.name) {
         nameEl.textContent = host.name;
+      }
+      if (badge.title !== host.name) {
+        badge.title = host.name;
       }
     }
   }
@@ -829,6 +1146,7 @@ export function initMultishefPicker() {
     attachRouterListener();
     ensureComposerPicker();
     ensureSidebarHostBadges();
+    tryNavigateToFirstAvailableChat();
   }
 
   function scheduleSync() {
@@ -849,26 +1167,54 @@ export function initMultishefPicker() {
     scheduleSync();
   });
 
+  function applyIncomingSharingState(next) {
+    if (!next) return;
+    sharingState = next;
+    sharingStateLoaded = true;
+    mergeSessionHostsFromConfig(next?.multishef?.sessionHosts);
+    bumpSessionVisibility();
+
+    // If startup route was already synced before config sessionHosts loaded,
+    // verify whether the currently active route turned out to be an unavailable remote chat.
+    if (startupRouteSynced && !startupRemoteCandidate && !startupFallbackPending) {
+      const curRoute = getCurrentRoute();
+      const curParsed = parseSessionRoute(curRoute);
+      if (curParsed) {
+        const host = getSessionHost(curParsed.sessionId);
+        if (host && !isHostAvailable(host)) {
+          const token = ++recoveryToken;
+          startupRemoteCandidate = {
+            token,
+            route: curRoute,
+            sessionId: curParsed.sessionId,
+            host
+          };
+          const srv = getServerApi();
+          if (srv && !srv.isLocal?.()) {
+            activateServerForHost(null);
+          }
+          setRouteSilently("/", { replace: true, scroll: false });
+        }
+      }
+    }
+
+    syncStartupRoute();
+    void resolveStartupRemoteCandidate();
+    scheduleSync();
+  }
+
   api.getSharingState?.()
     .then((st) => {
-      if (st) {
-        sharingState = st;
-        mergeSessionHostsFromConfig(st?.multishef?.sessionHosts);
-      }
-      syncStartupRoute();
-      scheduleSync();
+      applyIncomingSharingState(st);
     })
     .catch(() => {
     });
 
   api.onSharingState?.((next) => {
-    if (next) {
-      sharingState = next;
-      mergeSessionHostsFromConfig(next?.multishef?.sessionHosts);
-    }
-    scheduleSync();
+    applyIncomingSharingState(next);
   });
 
+  bumpSessionVisibility();
   attachRouterListener();
   scheduleSync();
 }

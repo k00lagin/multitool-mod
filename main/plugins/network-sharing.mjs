@@ -13,6 +13,8 @@ import {
 
 const DIRECT_PROTOCOL_VERSION = 1;
 const PEER_PROBE_TIMEOUT_MS = 4500;
+const PEER_BACKGROUND_PROBE_TIMEOUT_MS = 2500;
+const PEER_POLL_INTERVAL_MS = 20_000;
 const REQUEST_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 
 function timingSafeEqualsString(a, b) {
@@ -189,6 +191,92 @@ export function transformIndexServerBridge(code) {
     notes.push("pinnedSessions cross-host guard");
   }
 
+  // Fallback to local sidecar in ConnectionGate when a remote HTTP server is unreachable
+  // so the full-screen "Could not reach <peer>" error never blocks startup.
+  const connGateRe =
+    /if\s*\(\s*!server\.current\s*\)\s*return\s+true;\s*const\s*\{\s*http,\s*type\s*\}\s*=\s*server\.current;\s*while\s*\(\s*true\s*\)\s*\{\s*const\s+res\s*=\s*yield\*\s*promise\(\(\)\s*=>\s*(checkServerHealth\d*)\(http\)\);\s*if\s*\(\s*res\.healthy\s*\)\s*return\s+true;\s*if\s*\(\s*checkMode\(\)\s*===\s*"background"\s*\|\|\s*type\s*===\s*"http"\s*\)\s*return\s+false;\s*\}/;
+  if (connGateRe.test(patched)) {
+    patched = patched.replace(
+      connGateRe,
+      `if (!server.current) return true;\n` +
+        `    let {\n` +
+        `      http,\n` +
+        `      type\n` +
+        `    } = server.current;\n` +
+        `    while (true) {\n` +
+        `      const res = yield* promise(() => $1(http));\n` +
+        `      if (res.healthy) return true;\n` +
+        `      if (type === "http" && !server.isLocal()) {\n` +
+        `        const __mtmLocal = server.list.find((s) => s.type === "sidecar");\n` +
+        `        if (__mtmLocal) {\n` +
+        `          if (typeof window !== "undefined") {\n` +
+        `            window.__multitoolModPendingRemoteFallback = true;\n` +
+        `            window.__multitoolModOnRemoteUnreachable?.(server.current);\n` +
+        `          }\n` +
+        `          server.setActive(ServerConnection.key(__mtmLocal));\n` +
+        `          http = __mtmLocal.http;\n` +
+        `          type = __mtmLocal.type;\n` +
+        `          continue;\n` +
+        `        }\n` +
+        `      }\n` +
+        `      if (checkMode() === "background" || type === "http") return false;\n` +
+        `    }`
+    );
+    notes.push("ConnectionGate remote fallback");
+  }
+
+  // Reactive sidebar visibility filter so unreachable remote chats are cleanly excluded
+  // from Home Chats, Pinned Chats, and counts (and reappear automatically when back online).
+  const homeChatRowsRe =
+    /const\s+homeChatRows\s*=\s*createMemo\(\(\)\s*=>\s*sortedSidebarSessions\(homeChatEntries\(\),\s*sortNow\(\)\)\);/;
+  if (homeChatRowsRe.test(patched)) {
+    patched = patched.replace(
+      homeChatRowsRe,
+      `const [__mtmSessionVisRev, __mtmSetSessionVisRev] = createSignal(0);\n` +
+        `  if (typeof window !== "undefined") {\n` +
+        `    const __mtmOnVis = () => __mtmSetSessionVisRev((v) => v + 1);\n` +
+        `    window.addEventListener("mtm-session-visibility-changed", __mtmOnVis);\n` +
+        `    onCleanup(() => window.removeEventListener("mtm-session-visibility-changed", __mtmOnVis));\n` +
+        `  }\n` +
+        `  const homeChatRows = createMemo(() => {\n` +
+        `    __mtmSessionVisRev();\n` +
+        `    return sortedSidebarSessions(homeChatEntries(), sortNow()).filter(\n` +
+        `      (row) => typeof window === "undefined" || window.__multitoolModIsSessionVisible?.(row.id) !== false\n` +
+        `    );\n` +
+        `  });`
+    );
+    notes.push("homeChatRows visibility filter");
+
+    const pinnedSessionsRe =
+      /(const\s+pinnedSessions\s*=\s*createMemo\(\(\)\s*=>\s*\{\s*hydratedPinnedRevision\(\);[\s\S]*?return\s+uniqueSidebarSessions\(\[\.\.\.pins\.flatMap\(\(pin\)\s*=>\s*\{)/;
+    if (pinnedSessionsRe.test(patched)) {
+      patched = patched.replace(
+        pinnedSessionsRe,
+        (match) =>
+          match
+            .replace("hydratedPinnedRevision();", "hydratedPinnedRevision();\n    __mtmSessionVisRev();")
+            .replace(
+              "pins.flatMap((pin) => {",
+              `pins.flatMap((pin) => {\n      if (typeof window !== "undefined" && window.__multitoolModIsSessionVisible?.(pin.sessionID) === false) return [];`
+            )
+      );
+      notes.push("pinnedSessions visibility filter");
+    }
+
+    const homeChatTotalRe =
+      /homeChatTotal:\s*\(\)\s*=>\s*layout\.homeChats\.list\(\)\.filter\(\(chat\)\s*=>\s*!layout\.pinnedSessions\.isPinned\(chat\.directory,\s*chat\.sessionID\)\s*&&\s*!homeChatProjects\(\)\.has\(chat\.sessionID\)\)\.length,/;
+    if (homeChatTotalRe.test(patched)) {
+      patched = patched.replace(
+        homeChatTotalRe,
+        `homeChatTotal: () => {\n` +
+          `      __mtmSessionVisRev();\n` +
+          `      return layout.homeChats.list().filter((chat) => !layout.pinnedSessions.isPinned(chat.directory, chat.sessionID) && !homeChatProjects().has(chat.sessionID) && (typeof window === "undefined" || window.__multitoolModIsSessionVisible?.(chat.sessionID) !== false)).length;\n` +
+          `    },`
+      );
+      notes.push("homeChatTotal visibility filter");
+    }
+  }
+
   return {
     applied: true,
     code: patched,
@@ -263,6 +351,9 @@ export function createNetworkSharingPlugin() {
 
       // Cached live peer health map: peerId -> { status, latencyMs, deviceName, appVersion, modVersion, direct, error, checkedAt }
       const peerHealth = new Map();
+      let initialPeerProbeDone = false;
+      let peerProbeInFlight = null;
+      let peerPollTimer = null;
 
       function getDeviceName() {
         try {
@@ -691,11 +782,15 @@ export function createNetworkSharingPlugin() {
         return headers;
       }
 
-      async function probePeerDirect({ url, token }) {
+      async function probePeerDirect({ url, token, timeoutMs = PEER_PROBE_TIMEOUT_MS }) {
         const parsed = parseDirectConnectionInput(url, token);
         if (!parsed) {
           return { ok: false, status: "offline", error: "Некорректный адрес сервера" };
         }
+        const effectiveTimeout =
+          typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 300
+            ? Math.min(timeoutMs, 15_000)
+            : PEER_PROBE_TIMEOUT_MS;
         const started = Date.now();
         const headers = buildPeerAuthHeaders(parsed.token);
 
@@ -712,7 +807,7 @@ export function createNetworkSharingPlugin() {
               deviceName: getDeviceName(),
               protocolVersion: DIRECT_PROTOCOL_VERSION
             }),
-            signal: AbortSignal.timeout(PEER_PROBE_TIMEOUT_MS)
+            signal: AbortSignal.timeout(effectiveTimeout)
           });
 
           if (claimRes.status === 401 || claimRes.status === 403) {
@@ -765,7 +860,7 @@ export function createNetworkSharingPlugin() {
           const healthRes = await fetch(`${parsed.url}/global/health`, {
             method: "GET",
             headers,
-            signal: AbortSignal.timeout(PEER_PROBE_TIMEOUT_MS)
+            signal: AbortSignal.timeout(effectiveTimeout)
           });
           if (healthRes.status === 401 || healthRes.status === 403) {
             return {
@@ -860,6 +955,7 @@ export function createNetworkSharingPlugin() {
             enabled: ms.enabled,
             defaultTargetId: ms.defaultTargetId,
             peers,
+            peersProbed: initialPeerProbeDone,
             sessionHosts: ms.sessionHosts || {}
           }
         };
@@ -874,6 +970,52 @@ export function createNetworkSharingPlugin() {
           console.warn("[MultiToolMod] Failed to build sharing state:", err?.message || err);
           return null;
         }
+      }
+
+      function probeAllPeers({
+        timeoutMs = PEER_BACKGROUND_PROBE_TIMEOUT_MS,
+        forceBroadcast = false,
+        retryOnlineFailure = false
+      } = {}) {
+        if (peerProbeInFlight) return peerProbeInFlight;
+
+        const run = (async () => {
+          const ms = config.get().sharing.multishef;
+          const peers = Array.isArray(ms.peers) ? ms.peers : [];
+          if (!ms.enabled || peers.length === 0) {
+            const firstRun = !initialPeerProbeDone;
+            initialPeerProbeDone = true;
+            if (forceBroadcast || firstRun) return broadcastState();
+            return null;
+          }
+
+          let changed = !initialPeerProbeDone;
+          await Promise.all(
+            peers.map(async (peer) => {
+              const prev = peerHealth.get(peer.id);
+              let res = await probePeerDirect({ url: peer.url, token: peer.token, timeoutMs });
+              if (retryOnlineFailure && !res.ok && prev?.status === "online") {
+                await new Promise((r) => setTimeout(r, 600));
+                res = await probePeerDirect({ url: peer.url, token: peer.token, timeoutMs });
+              }
+              peerHealth.set(peer.id, res);
+              if (!prev || prev.status !== res.status) {
+                changed = true;
+              }
+            })
+          );
+
+          initialPeerProbeDone = true;
+          if (forceBroadcast || changed) {
+            return broadcastState();
+          }
+          return buildStateSnapshot();
+        })().finally(() => {
+          peerProbeInFlight = null;
+        });
+
+        peerProbeInFlight = run;
+        return run;
       }
 
       // Observe MultiTool's local sidecar startup via IPC (zero app.asar modification)
@@ -905,7 +1047,25 @@ export function createNetworkSharingPlugin() {
       // Boot direct server if already enabled in saved config
       void syncServerState();
 
+      // Probe configured remote peers immediately on startup (in parallel with local sidecar boot)
+      // and keep checking periodically so unreachable peers' chats hide/reappear automatically.
+      void probeAllPeers({ timeoutMs: PEER_BACKGROUND_PROBE_TIMEOUT_MS, forceBroadcast: true });
+      peerPollTimer = setInterval(() => {
+        const ms = config.get().sharing.multishef;
+        if (!ms.enabled || !ms.peers?.length) return;
+        void probeAllPeers({
+          timeoutMs: PEER_BACKGROUND_PROBE_TIMEOUT_MS,
+          forceBroadcast: false,
+          retryOnlineFailure: true
+        });
+      }, PEER_POLL_INTERVAL_MS);
+      peerPollTimer.unref?.();
+
       app.on("before-quit", () => {
+        if (peerPollTimer) {
+          clearInterval(peerPollTimer);
+          peerPollTimer = null;
+        }
         void stopDirectServer();
       });
 
@@ -969,13 +1129,17 @@ export function createNetworkSharingPlugin() {
         if (typeof patch?.defaultTargetId === "string") nextPatch.defaultTargetId = patch.defaultTargetId;
         const nextCfg = config.update({ sharing: { multishef: nextPatch } });
         ipc.broadcast("mod:config-changed", nextCfg);
+        if (nextPatch.enabled === true && nextCfg.sharing.multishef.peers.length > 0) {
+          void probeAllPeers({ timeoutMs: PEER_BACKGROUND_PROBE_TIMEOUT_MS, forceBroadcast: true });
+        }
         return broadcastState();
       });
 
       ipc.handleMod("mod:sharing:probe-peer", async (_event, input) => {
         const result = await probePeerDirect({
           url: input?.url,
-          token: input?.token
+          token: input?.token,
+          timeoutMs: input?.timeoutMs
         });
         if (input?.peerId) {
           peerHealth.set(input.peerId, result);
@@ -985,14 +1149,7 @@ export function createNetworkSharingPlugin() {
       });
 
       ipc.handleMod("mod:sharing:probe-all-peers", async () => {
-        const peers = config.get().sharing.multishef.peers;
-        await Promise.all(
-          peers.map(async (peer) => {
-            const res = await probePeerDirect({ url: peer.url, token: peer.token });
-            peerHealth.set(peer.id, res);
-          })
-        );
-        return broadcastState();
+        return probeAllPeers({ timeoutMs: PEER_PROBE_TIMEOUT_MS, forceBroadcast: true });
       });
 
       ipc.handleMod("mod:sharing:add-peer", async (_event, input) => {
