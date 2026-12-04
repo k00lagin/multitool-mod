@@ -11,6 +11,7 @@ import { createSharingSettingsSection } from "./plugins/sharing-settings.js";
 import { initMultishefPicker } from "./plugins/multishef-picker.js";
 import { initUpdateToast } from "./plugins/update-toast.js";
 import { initMiniToolbars } from "./plugins/mini-toolbars.js";
+import { initSidebarInbox } from "./plugins/sidebar-inbox.js";
 import { initHeaderWordmark } from "./plugins/header-wordmark.js";
 import { initUnifiedTitlebar } from "./plugins/unified-titlebar.js";
 
@@ -35,6 +36,7 @@ function bootstrapRenderer() {
   initUpdateToast();
   initWindowIconSync();
   initMiniToolbars();
+  initSidebarInbox();
   initHeaderWordmark();
   initUnifiedTitlebar();
   initMultishefPicker();

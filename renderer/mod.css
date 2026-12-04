@@ -1220,6 +1220,21 @@ html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn] > span.truncate {
   }
 }
 
+.mtm-tooltip:has([data-slot="tooltip-keybind"]) {
+  padding-right: 6px;
+}
+
+.mtm-tooltip [data-slot="tooltip-keybind"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mtm-tooltip [data-slot="tooltip-keybind-key"] {
+  color: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .mtm-tooltip[hidden] {
   display: none !important;
 }
@@ -1950,4 +1965,120 @@ html[data-mtm-unified-titlebar="true"] [data-split-main][data-mtm-side-panel-doc
 /* Hide remote chats whose remote device is currently unreachable */
 [data-mtm-remote-unavailable="true"] {
   display: none !important;
+}
+
+/* ============================================================================
+ * Sidebar Inbox ("Сайдбар-инбокс") — Single-row Search + Meetings + New Chat bar
+ * ============================================================================ */
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-bar="true"] {
+  flex-direction: row !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px !important;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-bar="true"] > :is([data-slot="fluid-hover-highlight"], [data-slot="sidebar-section-highlight"]) {
+  display: none !important;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-memento-root="true"],
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-memento-row="true"] {
+  display: contents !important;
+}
+
+/* Hide secondary Meetings actions in the compact row (active recording capsule remains visible) */
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-memento-row="true"] .memento-row-action,
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-memento-row="true"] [data-telemetry-action="meeting.import.open"],
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-memento-row="true"] > :not([data-mtm-inbox-btn="meetings"]),
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-memento-root="true"] [data-telemetry-action="meeting.record.start"],
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-memento-root="true"] > :not([data-mtm-inbox-memento-row="true"]):not(.memento-record-capsule):not(:has(.memento-record-capsule)) {
+  display: none !important;
+}
+
+/* Keep active meeting recording capsule accessible below the compact bar */
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-memento-root="true"] > :is(.memento-record-capsule, :has(.memento-record-capsule)) {
+  order: 4;
+  flex: 1 0 100%;
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+/* Left: expanding Search button */
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="search"] {
+  order: 1;
+  flex: 1 1 0% !important;
+  width: auto !important;
+  min-width: 0 !important;
+  height: 32px !important;
+  padding: 0 8px 0 6px !important;
+  gap: 6px !important;
+  border-radius: 10px !important;
+  color: var(--deslop-primary-60, var(--muted-foreground)) !important;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+/* Right: compact icon-only Meetings & New Chat buttons */
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="meetings"],
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] {
+  position: relative;
+  flex: 0 0 32px !important;
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  justify-content: center !important;
+  align-items: center !important;
+  border-radius: 10px !important;
+  color: var(--deslop-primary-60, var(--muted-foreground)) !important;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="meetings"] {
+  order: 2;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] {
+  order: 3;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="meetings"] > span.truncate,
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] > span.truncate,
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] [data-component="keybind"] {
+  display: none !important;
+}
+
+/* Override Tailwind v4 `@layer utilities` `.group-hover/row:!inline-flex` (!important in earlier layer wins) */
+@layer base {
+  html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] [data-component="keybind"] {
+    display: none !important;
+  }
+}
+
+/* Unread meetings dot positioned cleanly in the corner of the icon button */
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="meetings"] > span.rounded-full {
+  position: absolute !important;
+  top: 5px;
+  right: 5px;
+  margin: 0 !important;
+  width: 7px !important;
+  height: 7px !important;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn]:hover:not(:disabled),
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn]:focus-visible:not(:disabled) {
+  background-color: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.14))) !important;
+  color: var(--deslop-primary, var(--foreground)) !important;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn]:active:not(:disabled) {
+  background-color: var(--state-pressed, var(--deslop-primary-12, rgba(127, 127, 127, 0.2))) !important;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn][aria-current="page"],
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn][aria-pressed="true"] {
+  background-color: var(--state-selected, var(--deslop-primary-10, rgba(127, 127, 127, 0.16))) !important;
+  color: var(--deslop-primary, var(--foreground)) !important;
 }

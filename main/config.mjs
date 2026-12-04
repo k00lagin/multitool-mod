@@ -117,6 +117,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   },
   behavior: {
     sidebarAutoPeek: true,
+    sidebarInbox: true,
     contextHoverTooltip: true
   },
   appearance: {
@@ -188,6 +189,9 @@ function normalizeConfig(raw) {
 
   if (typeof raw.behavior?.sidebarAutoPeek === "boolean") {
     base.behavior.sidebarAutoPeek = raw.behavior.sidebarAutoPeek;
+  }
+  if (typeof raw.behavior?.sidebarInbox === "boolean") {
+    base.behavior.sidebarInbox = raw.behavior.sidebarInbox;
   }
   if (typeof raw.behavior?.contextHoverTooltip === "boolean") {
     base.behavior.contextHoverTooltip = raw.behavior.contextHoverTooltip;

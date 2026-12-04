@@ -1,4 +1,4 @@
-function createBehaviorToggle({ id, group, key, heading, title, description, defaultEnabled }) {
+function createBehaviorToggleGroup({ id, heading, items }) {
   return {
     id,
     tabId: "behavior",
@@ -8,60 +8,71 @@ function createBehaviorToggle({ id, group, key, heading, title, description, def
       const api = window.multitoolMod;
       const section = document.createElement("section");
       section.className = "mtm-section";
-      section.innerHTML = `
-        <h3 class="mtm-section-heading">${heading[lang]}</h3>
-        <div class="mtm-card" data-slot="field-group" data-variant="outline">
+      const rowsHtml = items
+        .map((item, index) => {
+          const descText = item.description?.[lang];
+          const descHtml = descText ? `<p class="mtm-row-desc" data-slot="field-description">${descText}</p>` : "";
+          return `
           <div class="mtm-row" data-slot="field" data-orientation="horizontal">
             <div class="mtm-row-main" data-slot="field-content">
-              <div class="mtm-row-title" data-slot="field-title"><span>${title[lang]}</span></div>
-              <p class="mtm-row-desc" data-slot="field-description">${description[lang]}</p>
+              <div class="mtm-row-title" data-slot="field-title"><span>${item.title[lang]}</span></div>
+              ${descHtml}
             </div>
             <div class="mtm-row-actions" data-slot="field-actions">
-              <button type="button" class="mtm-switch" role="switch" data-component="switch" disabled>
+              <button type="button" class="mtm-switch" role="switch" data-component="switch" data-mtm-toggle-index="${index}" disabled>
                 <span data-slot="switch-control"><span data-slot="switch-thumb"></span></span>
               </button>
             </div>
-          </div>
-        </div>`;
-      const toggle = section.querySelector("button");
-      toggle.setAttribute("aria-label", title[lang]);
+          </div>`;
+        })
+        .join("");
+
+      section.innerHTML = `
+        <h3 class="mtm-section-heading">${heading[lang]}</h3>
+        <div class="mtm-card" data-slot="field-group" data-variant="outline">${rowsHtml}</div>`;
       parent.appendChild(section);
 
       let configReceived = false;
       let disposed = false;
-      let saving = false;
-      let enabled;
 
-      function render(config) {
-        enabled = config?.[group]?.[key] ?? defaultEnabled;
-        toggle.setAttribute("aria-checked", String(enabled));
-        toggle.toggleAttribute("data-checked", enabled);
-        toggle.disabled = !configReceived || !api?.setConfig;
-      }
+      const controllers = items.map((item, index) => {
+        const toggle = section.querySelector(`button[data-mtm-toggle-index="${index}"]`);
+        toggle.setAttribute("aria-label", item.title[lang]);
+        const state = { enabled: item.defaultEnabled, saving: false };
+
+        function render(config) {
+          state.enabled = config?.[item.group]?.[item.key] ?? item.defaultEnabled;
+          toggle.setAttribute("aria-checked", String(state.enabled));
+          toggle.toggleAttribute("data-checked", state.enabled);
+          toggle.disabled = !configReceived || !api?.setConfig;
+        }
+
+        toggle.addEventListener("click", async () => {
+          if (state.saving || toggle.disabled) return;
+          state.saving = true;
+          try {
+            applyConfig(await api.setConfig({ [item.group]: { [item.key]: !state.enabled } }));
+          } catch (err) {
+            console.warn("[MultiToolMod] Failed to save behavior setting:", err);
+          } finally {
+            state.saving = false;
+          }
+        });
+
+        return { render };
+      });
 
       function applyConfig(config) {
         if (disposed) return;
         configReceived = true;
-        render(config);
+        for (const ctrl of controllers) ctrl.render(config);
       }
 
-      render();
+      for (const ctrl of controllers) ctrl.render();
       const unsubscribe = api?.onConfigChanged?.(applyConfig);
       api?.getConfig?.().then((config) => {
         if (!configReceived) applyConfig(config);
       }).catch((err) => console.warn("[MultiToolMod] Failed to load behavior settings:", err));
-
-      toggle.addEventListener("click", async () => {
-        if (saving || toggle.disabled) return;
-        saving = true;
-        try {
-          applyConfig(await api.setConfig({ [group]: { [key]: !enabled } }));
-        } catch (err) {
-          console.warn("[MultiToolMod] Failed to save behavior setting:", err);
-        } finally {
-          saving = false;
-        }
-      });
 
       return () => {
         disposed = true;
@@ -71,18 +82,36 @@ function createBehaviorToggle({ id, group, key, heading, title, description, def
   };
 }
 
+function createBehaviorToggle({ id, group, key, heading, title, description, defaultEnabled }) {
+  return createBehaviorToggleGroup({
+    id,
+    heading,
+    items: [{ group, key, title, description, defaultEnabled }]
+  });
+}
+
 export function createSidebarBehaviorSettingsSection() {
-  return createBehaviorToggle({
+  return createBehaviorToggleGroup({
     id: "sidebar-behavior",
-    group: "behavior",
-    key: "sidebarAutoPeek",
-    defaultEnabled: true,
     heading: { ru: "Боковая панель", en: "Sidebar" },
-    title: { ru: "Автопоказ сайдбара", en: "Auto-show sidebar" },
-    description: {
-      ru: "Показывает скрытую панель при наведении на левый край окна или при выходе курсора через этот край.",
-      en: "Shows the hidden sidebar when you hover at or move the pointer past the left edge of the window."
-    }
+    items: [
+      {
+        group: "behavior",
+        key: "sidebarAutoPeek",
+        defaultEnabled: true,
+        title: { ru: "Автопоказ сайдбара", en: "Auto-show sidebar" },
+        description: {
+          ru: "Показывает скрытую панель при наведении на левый край окна или при выходе курсора через этот край.",
+          en: "Shows the hidden sidebar when you hover at or move the pointer past the left edge of the window."
+        }
+      },
+      {
+        group: "behavior",
+        key: "sidebarInbox",
+        defaultEnabled: true,
+        title: { ru: "Сайдбар-инбокс", en: "Sidebar inbox" }
+      }
+    ]
   });
 }
 
