@@ -116,7 +116,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     ctrlShiftI: false
   },
   behavior: {
-    sidebarAutoPeek: true
+    sidebarAutoPeek: true,
+    contextHoverTooltip: true
   },
   appearance: {
     // Compact icon-only sidebar footer (Settings + Limits) and Theme toggle in window titlebar
@@ -185,6 +186,9 @@ function normalizeConfig(raw) {
 
   if (typeof raw.behavior?.sidebarAutoPeek === "boolean") {
     base.behavior.sidebarAutoPeek = raw.behavior.sidebarAutoPeek;
+  }
+  if (typeof raw.behavior?.contextHoverTooltip === "boolean") {
+    base.behavior.contextHoverTooltip = raw.behavior.contextHoverTooltip;
   }
 
   const a = raw.appearance && typeof raw.appearance === "object" ? raw.appearance : {};

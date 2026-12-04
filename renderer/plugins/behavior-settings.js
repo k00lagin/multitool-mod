@@ -86,6 +86,21 @@ export function createSidebarBehaviorSettingsSection() {
   });
 }
 
+export function createContextTooltipBehaviorSettingsSection() {
+  return createBehaviorToggle({
+    id: "context-tooltip-behavior",
+    group: "behavior",
+    key: "contextHoverTooltip",
+    defaultEnabled: true,
+    heading: { ru: "Контекст чата", en: "Chat context" },
+    title: { ru: "Открывать «Контекст» при наведении", en: "Open Context on hover" },
+    description: {
+      ru: "Показывает попап заполнения контекста как тултип при наведении мыши на индикатор и удерживает его при переводе курсора внутрь.",
+      en: "Shows the context usage popover like a tooltip on mouse hover and keeps it open while moving the pointer inside."
+    }
+  });
+}
+
 export function createDevtoolsSettingsSection() {
   return createBehaviorToggle({
     id: "devtools-settings",
