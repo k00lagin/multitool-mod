@@ -1,5 +1,5 @@
 /**
- * Manages the dedicated "Mod" Settings tab.
+ * Manages the dedicated "Mod Settings" page.
  * - Primary path: mounted cleanly inside the native Kobalte Tabs.Content
  *   injected by `main/plugins/settings-tab.mjs`.
  * - Fallback path: if an app update changes `dialog-settings-*.js`, a
@@ -7,6 +7,7 @@
  */
 
 const registeredSections = [];
+const MOD_SETTINGS_TITLE = { ru: "Настройки мода", en: "Mod Settings" };
 let lastActiveTabId = null;
 let activeController = null;
 
@@ -61,7 +62,7 @@ function renderModSettings(container) {
   header.innerHTML = `
     <div class="mtm-header-inner">
       <div class="mtm-title-row">
-        <h2 class="mtm-title">${lang === "en" ? "Mod" : "Мод"}</h2>
+        <h2 class="mtm-title">${MOD_SETTINGS_TITLE[lang]}</h2>
         <span class="mtm-badge" data-mtm-version>MultiToolMod</span>
       </div>
       <nav
@@ -81,7 +82,7 @@ function renderModSettings(container) {
   container.appendChild(content);
 
   // In MultiTool v1.0.20261202+, place the version badge directly in the native
-  // settings panel title bar next to "Мод" (shown only while the Mod tab is active).
+  // settings panel title bar while the Mod Settings page is active.
   let panelBarBadge = null;
   const panelBarTitleGroup = container
     .closest('[data-slot="settings-panel"]')
@@ -300,8 +301,8 @@ function createModStatusSectionDescriptor(header) {
     id: "mod-status",
     tabId: "mod",
     tabTitle: {
-      ru: "Мод",
-      en: "Mod"
+      ru: "Статус",
+      en: "Status"
     },
     title: {
       ru: "Плагины и статус",
@@ -417,7 +418,7 @@ function tryInstallDomFallback(dialogEl) {
     trigger.setAttribute("role", "tab");
     trigger.setAttribute("data-sidebar-hover-row", "true");
     trigger.setAttribute("data-mod-tab-trigger", "fallback");
-    trigger.textContent = lang === "en" ? "Mod" : "Мод";
+    trigger.textContent = MOD_SETTINGS_TITLE[lang];
 
     const panel = document.createElement("div");
     panel.setAttribute("role", "tabpanel");
@@ -449,7 +450,7 @@ function tryInstallDomFallback(dialogEl) {
         p.hidden = p !== panel;
       }
       if (panelBarTitle) {
-        panelBarTitle.textContent = lang === "en" ? "Mod" : "Мод";
+        panelBarTitle.textContent = MOD_SETTINGS_TITLE[lang];
       }
     });
 

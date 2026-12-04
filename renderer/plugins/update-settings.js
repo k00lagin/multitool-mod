@@ -156,8 +156,8 @@ export function createUpdateSettingsSection() {
     id: "update-settings",
     tabId: "mod",
     tabTitle: {
-      ru: "Мод",
-      en: "Mod"
+      ru: "Статус",
+      en: "Status"
     },
     title: {
       ru: "Обновления",

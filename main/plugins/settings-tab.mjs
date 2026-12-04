@@ -16,7 +16,7 @@ export function createSettingsTabPlugin() {
     id: "settings-tab",
     name: "Mod Settings Tab",
     version: "0.1.0",
-    description: "Adds a dedicated 'Mod' tab to MultiTool's Settings dialog.",
+    description: "Adds the Mod Settings page to MultiTool's Settings dialog.",
 
     setup({ protocol }) {
       protocol.addChunkPatch({
@@ -25,13 +25,14 @@ export function createSettingsTabPlugin() {
         transform(code) {
           let patched = code;
           const missing = [];
+          const modTitle = 'language.locale?.() === "en" ? "Mod Settings" : "Настройки мода"';
 
           // 1) Register tab display name for built-in Settings search results & panel header
           const tabNameRe = /(diagnostics:\s*language\.t\("settings\.tab\.diagnostics"\))/;
           if (tabNameRe.test(patched)) {
             patched = patched.replace(
               tabNameRe,
-              `$1,\n    mod: language.locale?.() === "en" ? "Mod" : "Мод"`
+              `$1,\n    mod: ${modTitle}`
             );
           } else {
             missing.push("tabName");
@@ -58,7 +59,7 @@ export function createSettingsTabPlugin() {
                   return [createComponent(Icon, {
                     name: "wrench",
                     size: "small"
-                  }), memo(() => language.locale?.() === "en" ? "Mod" : "Мод")];
+                  }), memo(() => ${modTitle})];
                 }
               }), null);`;
             patched = patched.replace(triggerRe, (full) => `${full}${modTrigger}`);
@@ -111,7 +112,7 @@ export function createSettingsTabPlugin() {
           return {
             applied: true,
             code: patched,
-            note: "Injected native Mod tab (tabName + Tabs.Trigger + Tabs.Content)"
+            note: "Injected the native Mod Settings page"
           };
         }
       });

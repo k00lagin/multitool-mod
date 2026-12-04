@@ -12,6 +12,7 @@ import { createDevtoolsControlPlugin } from "./plugins/devtools-control.mjs";
 import { createThemeSwitcherPlugin } from "./plugins/theme-switcher.mjs";
 import { createNetworkSharingPlugin } from "./plugins/network-sharing.mjs";
 import { createSettingsTabPlugin } from "./plugins/settings-tab.mjs";
+import { createSidebarEdgePlugin } from "./plugins/sidebar-edge.mjs";
 
 let initialized = false;
 
@@ -51,6 +52,7 @@ export async function bootstrap(env) {
   plugins.register(createThemeSwitcherPlugin());
   plugins.register(createNetworkSharingPlugin());
   plugins.register(createSettingsTabPlugin());
+  plugins.register(createSidebarEdgePlugin());
   await plugins.initAll();
 
   // Core mod IPC endpoints

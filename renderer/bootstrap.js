@@ -1,7 +1,7 @@
 import { initSettingsHost, registerSettingsSection, selectSettingsTab } from "./ui/settings-host.js";
 import { createTelemetrySettingsSection } from "./plugins/telemetry-settings.js";
 import { createWindowIconSettingsSection, initWindowIconSync } from "./plugins/window-icon-settings.js";
-import { createDevtoolsSettingsSection } from "./plugins/devtools-settings.js";
+import { createDevtoolsSettingsSection, createSidebarBehaviorSettingsSection } from "./plugins/behavior-settings.js";
 import { createUpdateSettingsSection } from "./plugins/update-settings.js";
 import { createSharingSettingsSection } from "./plugins/sharing-settings.js";
 import { initMultishefPicker } from "./plugins/multishef-picker.js";
@@ -22,8 +22,9 @@ function bootstrapRenderer() {
   registerSettingsSection(createTelemetrySettingsSection());
   registerSettingsSection(createWindowIconSettingsSection());
   registerSettingsSection(createSharingSettingsSection());
-  registerSettingsSection(createDevtoolsSettingsSection());
   registerSettingsSection(createUpdateSettingsSection());
+  registerSettingsSection(createSidebarBehaviorSettingsSection());
+  registerSettingsSection(createDevtoolsSettingsSection());
   initSettingsHost();
   initUpdateToast();
   initWindowIconSync();

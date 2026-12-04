@@ -115,6 +115,9 @@ export const DEFAULT_CONFIG = Object.freeze({
     // Toggle Electron DevTools via Ctrl+Shift+I
     ctrlShiftI: false
   },
+  behavior: {
+    sidebarAutoPeek: true
+  },
   appearance: {
     // Compact icon-only sidebar footer (Settings + Limits) and Theme toggle in window titlebar
     miniToolbars: true,
@@ -179,6 +182,10 @@ function normalizeConfig(raw) {
 
   const d = raw.devtools && typeof raw.devtools === "object" ? raw.devtools : {};
   base.devtools.ctrlShiftI = d.ctrlShiftI === true;
+
+  if (typeof raw.behavior?.sidebarAutoPeek === "boolean") {
+    base.behavior.sidebarAutoPeek = raw.behavior.sidebarAutoPeek;
+  }
 
   const a = raw.appearance && typeof raw.appearance === "object" ? raw.appearance : {};
   if (typeof a.miniToolbars === "boolean") {
@@ -284,6 +291,10 @@ export function createConfigStore() {
       devtools: {
         ...state.devtools,
         ...(patch?.devtools && typeof patch.devtools === "object" ? patch.devtools : {})
+      },
+      behavior: {
+        ...state.behavior,
+        ...(patch?.behavior && typeof patch.behavior === "object" ? patch.behavior : {})
       },
       appearance: {
         ...state.appearance,
