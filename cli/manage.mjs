@@ -53,6 +53,12 @@ function readAsarFile(asarPath, fileName) {
   }
 }
 
+const FUSE_SENTINEL = Buffer.from("dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX", "ascii");
+const FUSE_INDEX_ASAR_INTEGRITY = 4; // EnableEmbeddedAsarIntegrityValidation
+const FUSE_INDEX_ONLY_ASAR = 5; // OnlyLoadAppFromAsar
+const FUSE_DISABLED = 0x30; // '0'
+const FUSE_ENABLED = 0x31; // '1'
+
 function getPaths(appDir) {
   const resourcesDir = path.join(appDir, "resources");
   const asarPath = path.join(resourcesDir, "app.asar");
@@ -60,11 +66,86 @@ function getPaths(appDir) {
   const unpackedPath = path.join(resourcesDir, "app.asar.unpacked");
   const movedUnpackedPath = path.join(resourcesDir, "_app.asar.unpacked");
   const stubDir = path.join(resourcesDir, "app");
-  return { resourcesDir, asarPath, movedAsarPath, unpackedPath, movedUnpackedPath, stubDir };
+  const exePath = path.join(appDir, "MultiTool.exe");
+  const exeBackupPath = path.join(appDir, "MultiTool.exe.orig");
+  return {
+    resourcesDir,
+    asarPath,
+    movedAsarPath,
+    unpackedPath,
+    movedUnpackedPath,
+    stubDir,
+    exePath,
+    exeBackupPath
+  };
+}
+
+function readElectronFuses(exePath) {
+  if (!fs.existsSync(exePath)) return null;
+  const buf = fs.readFileSync(exePath);
+  const idx = buf.indexOf(FUSE_SENTINEL);
+  if (idx === -1) return null;
+  const version = buf[idx + FUSE_SENTINEL.length];
+  const count = buf[idx + FUSE_SENTINEL.length + 1];
+  if (version !== 1 || count <= FUSE_INDEX_ONLY_ASAR) return null;
+  const baseOffset = idx + FUSE_SENTINEL.length + 2;
+  return {
+    baseOffset,
+    asarIntegrityOffset: baseOffset + FUSE_INDEX_ASAR_INTEGRITY,
+    onlyAsarOffset: baseOffset + FUSE_INDEX_ONLY_ASAR,
+    asarIntegrityEnabled: buf[baseOffset + FUSE_INDEX_ASAR_INTEGRITY] === FUSE_ENABLED,
+    onlyAsarEnabled: buf[baseOffset + FUSE_INDEX_ONLY_ASAR] === FUSE_ENABLED
+  };
+}
+
+function patchElectronFuses(exePath, exeBackupPath) {
+  const info = readElectronFuses(exePath);
+  if (!info) {
+    console.warn(`[MultiToolMod] Warning: Electron fuse sentinel not found in ${exePath}`);
+    return { patched: false, alreadyPatched: false };
+  }
+
+  if (!info.asarIntegrityEnabled && !info.onlyAsarEnabled) {
+    return { patched: false, alreadyPatched: true };
+  }
+
+  // Backup the pristine signed executable before flipping the 2 fuse bytes.
+  // If an upstream update replaced MultiTool.exe, refresh MultiTool.exe.orig with the new original.
+  fs.copyFileSync(exePath, exeBackupPath);
+
+  const fd = fs.openSync(exePath, "r+");
+  try {
+    const offByte = Buffer.from([FUSE_DISABLED]);
+    if (info.asarIntegrityEnabled) {
+      fs.writeSync(fd, offByte, 0, 1, info.asarIntegrityOffset);
+    }
+    if (info.onlyAsarEnabled) {
+      fs.writeSync(fd, offByte, 0, 1, info.onlyAsarOffset);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  return { patched: true, alreadyPatched: false };
+}
+
+function restoreElectronExecutable(exePath, exeBackupPath) {
+  if (!fs.existsSync(exeBackupPath)) return false;
+  fs.rmSync(exePath, { force: true });
+  fs.renameSync(exeBackupPath, exePath);
+  return true;
 }
 
 function install(appDir) {
-  const { asarPath, movedAsarPath, unpackedPath, movedUnpackedPath, stubDir } = getPaths(appDir);
+  const {
+    asarPath,
+    movedAsarPath,
+    unpackedPath,
+    movedUnpackedPath,
+    stubDir,
+    exePath,
+    exeBackupPath
+  } = getPaths(appDir);
 
   // Electron resolves resources/app.asar BEFORE resources/app/.
   // Just like Vencord, rename app.asar -> _app.asar (and app.asar.unpacked -> _app.asar.unpacked)
@@ -85,6 +166,8 @@ function install(appDir) {
   } else if (!fs.existsSync(movedAsarPath)) {
     throw new Error(`Original app.asar not found at: ${asarPath}`);
   }
+
+  const fuseResult = patchElectronFuses(exePath, exeBackupPath);
 
   const origPkg = JSON.parse(readAsarFile(movedAsarPath, "package.json"));
   fs.mkdirSync(stubDir, { recursive: true });
@@ -113,7 +196,8 @@ function install(appDir) {
     schemaVersion: 1,
     modRoot: MOD_ROOT,
     installedAt: new Date().toISOString(),
-    targetAppVersion: origPkg.version || "unknown"
+    targetAppVersion: origPkg.version || "unknown",
+    fusesPatched: fuseResult.patched || fuseResult.alreadyPatched
   };
   fs.writeFileSync(
     path.join(stubDir, "mod-meta.json"),
@@ -124,11 +208,25 @@ function install(appDir) {
   console.log(`[MultiToolMod] Installed stub into: ${stubDir}`);
   console.log(`[MultiToolMod] Linked mod root:     ${MOD_ROOT}`);
   console.log(`[MultiToolMod] Synced app version:  ${stubPkg.version}`);
+  if (fuseResult.patched) {
+    console.log(`[MultiToolMod] Flipped Electron fuses in MultiTool.exe (OnlyLoadAppFromAsar=0, AsarIntegrity=0).`);
+    console.log(`[MultiToolMod] Original signed binary backed up to: ${exeBackupPath}`);
+  } else if (fuseResult.alreadyPatched) {
+    console.log(`[MultiToolMod] Electron fuses in MultiTool.exe already configured.`);
+  }
   console.log(`[MultiToolMod] Original archive moved to _app.asar (100% untouched).`);
 }
 
 function uninstall(appDir) {
-  const { asarPath, movedAsarPath, unpackedPath, movedUnpackedPath, stubDir } = getPaths(appDir);
+  const {
+    asarPath,
+    movedAsarPath,
+    unpackedPath,
+    movedUnpackedPath,
+    stubDir,
+    exePath,
+    exeBackupPath
+  } = getPaths(appDir);
   if (fs.existsSync(stubDir)) {
     const metaPath = path.join(stubDir, "mod-meta.json");
     if (!fs.existsSync(metaPath)) {
@@ -145,13 +243,17 @@ function uninstall(appDir) {
     fs.renameSync(movedUnpackedPath, unpackedPath);
     console.log(`[MultiToolMod] Restored _app.asar.unpacked -> app.asar.unpacked`);
   }
+  if (restoreElectronExecutable(exePath, exeBackupPath)) {
+    console.log(`[MultiToolMod] Restored original signed MultiTool.exe from MultiTool.exe.orig`);
+  }
 }
 
 function status(appDir) {
-  const { asarPath, movedAsarPath, stubDir } = getPaths(appDir);
+  const { asarPath, movedAsarPath, stubDir, exePath, exeBackupPath } = getPaths(appDir);
   const activeAsar = fs.existsSync(movedAsarPath) ? movedAsarPath : fs.existsSync(asarPath) ? asarPath : null;
   const stubExists = fs.existsSync(path.join(stubDir, "loader.mjs"));
   const metaPath = path.join(stubDir, "mod-meta.json");
+  const fuses = readElectronFuses(exePath);
 
   let asarVersion = "missing";
   if (activeAsar) {
@@ -170,10 +272,26 @@ function status(appDir) {
     }
   }
 
-  const isActive = stubExists && fs.existsSync(movedAsarPath) && !fs.existsSync(asarPath);
+  const fusesReady = !fuses || (!fuses.onlyAsarEnabled && !fuses.asarIntegrityEnabled);
+  const isActive = stubExists && fs.existsSync(movedAsarPath) && !fs.existsSync(asarPath) && fusesReady;
   console.log(`App directory:   ${appDir}`);
   console.log(`Archive:         ${activeAsar ? `${path.basename(activeAsar)} (v${asarVersion})` : "MISSING"}`);
-  console.log(`Mod status:      ${isActive ? "ACTIVE" : stubExists ? "STUB PRESENT BUT app.asar SHADOWS IT (run install-mod)" : "NOT INSTALLED"}`);
+  if (fuses) {
+    console.log(
+      `Electron fuses:  OnlyLoadAppFromAsar=${fuses.onlyAsarEnabled ? "ON" : "OFF"}, AsarIntegrity=${fuses.asarIntegrityEnabled ? "ON" : "OFF"}${fs.existsSync(exeBackupPath) ? " (backup: MultiTool.exe.orig)" : ""}`
+    );
+  }
+  console.log(
+    `Mod status:      ${
+      isActive
+        ? "ACTIVE"
+        : stubExists && !fusesReady
+          ? "STUB PRESENT BUT MultiTool.exe FUSES BLOCK IT (run install-mod)"
+          : stubExists
+            ? "STUB PRESENT BUT app.asar SHADOWS IT (run install-mod)"
+            : "NOT INSTALLED"
+    }`
+  );
   if (meta) {
     console.log(`Mod root:        ${meta.modRoot}`);
     console.log(`Stub version:    ${meta.targetAppVersion}${meta.targetAppVersion !== asarVersion ? " (OUTDATED - run install-mod)" : " (in sync)"}`);

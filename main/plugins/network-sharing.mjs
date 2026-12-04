@@ -202,6 +202,9 @@ export function transformIndexServerBridge(code) {
  * by requesting a remote HomeChat folder from the peer (Shef strategy).
  */
 export function transformHomeRemoteDir(code) {
+  if (!code.includes("homePromptDirectory")) {
+    return { applied: false, skipped: true, code, note: "Not home route bundle" };
+  }
   const anchorRe =
     /(const\s+homePromptDirectory\s*=\s*createMemo\(\(\)\s*=>\s*\{[\s\S]*?return\s+layout\.projects\.list\(\)\[0\]\?\.worktree;\s*\}\);)/;
   if (!anchorRe.test(code)) {

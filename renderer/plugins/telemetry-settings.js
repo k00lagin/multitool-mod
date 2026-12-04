@@ -50,8 +50,8 @@ const CHANNEL_ITEMS = [
       en: "Meetings analytics (Memento)"
     },
     description: {
-      ru: "Команды аналитики нативного модуля <code>meetings.node</code> (<code>stats.multitool.works/p/memento/events</code>, <code>analytics.json</code>).",
-      en: "Native <code>meetings.node</code> analytics commands (<code>stats.multitool.works/p/memento/events</code>, <code>analytics.json</code>)."
+      ru: "Аналитика и диагностика встреч (<code>/telemetry/meetings</code>, <code>stats.multitool.works/p/memento/events</code>, <code>analytics.json</code>).",
+      en: "Meetings analytics & diagnostics (<code>/telemetry/meetings</code>, <code>stats.multitool.works/p/memento/events</code>, <code>analytics.json</code>)."
     }
   }
 ];

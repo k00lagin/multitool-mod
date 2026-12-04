@@ -6,6 +6,8 @@
  * - Allows skipping the version permanently or jumping directly to Settings -> Mod
  */
 
+import { appendFormattedReleaseNoteText } from "../ui/release-note-format.js";
+
 function getLang() {
   return document.documentElement.lang === "en" ? "en" : "ru";
 }
@@ -77,12 +79,12 @@ export function initUpdateToast() {
       const li = document.createElement("li");
       const titleSpan = document.createElement("span");
       titleSpan.className = "mtm-changelog-item-title";
-      titleSpan.textContent = item.title;
+      appendFormattedReleaseNoteText(titleSpan, item.title);
       li.appendChild(titleSpan);
       if (item.description) {
         const descSpan = document.createElement("span");
         descSpan.className = "mtm-changelog-item-desc";
-        descSpan.textContent = item.description;
+        appendFormattedReleaseNoteText(descSpan, item.description);
         li.appendChild(descSpan);
       }
       ul.appendChild(li);

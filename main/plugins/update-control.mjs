@@ -471,6 +471,21 @@ export function createUpdateControlPlugin() {
         return { block: true, value: null };
       });
 
+      ipc.interceptHandle("defer-update", () => {
+        if (!isBlockingStockUpdates()) return null;
+        return { block: true, value: null };
+      });
+
+      ipc.interceptHandle("update-install-waiting", () => {
+        if (!isBlockingStockUpdates()) return null;
+        return { block: true, value: false };
+      });
+
+      ipc.interceptHandle("cancel-update-install", () => {
+        if (!isBlockingStockUpdates()) return null;
+        return { block: true, value: null };
+      });
+
       async function fetchRemoteReleaseNotesNormalized() {
         try {
           const rnRes = await fetch(RELEASE_NOTES_URL, {

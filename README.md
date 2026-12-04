@@ -4,7 +4,7 @@
 
 
 Модульный zero-touch мод-загрузчик для **MultiTool** (`@gigatool/desktop`), вдохновлённый архитектурой Vencord и Spicetify.
-Оригинальный `app/resources/app.asar` остаётся **полностью нетронутым** — внедрение происходит через 2-файловый загрузчик в `app/resources/app/`.
+Оригинальный `app/resources/app.asar` остаётся **полностью нетронутым** — внедрение происходит через 2-файловый загрузчик в `app/resources/app/`. Начиная с MultiTool `1.0.20261204` в `MultiTool.exe` включены Electron-фьюзы `OnlyLoadAppFromAsar` и `EnableEmbeddedAsarIntegrityValidation`, поэтому `cli/manage.mjs install` автоматически сохраняет бэкап оригинального подписанного бинарника в `MultiTool.exe.orig` и переключает эти 2 фьюза в `0` (а `uninstall` полностью восстанавливает оригинал).
 
 ## Структура репозитория
 

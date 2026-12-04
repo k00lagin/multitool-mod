@@ -1,3 +1,5 @@
+import { appendFormattedReleaseNoteText } from "../ui/release-note-format.js";
+
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "";
   const mb = bytes / (1024 * 1024);
@@ -136,12 +138,12 @@ function renderChangelogInto(container, state, lang) {
       const li = document.createElement("li");
       const strong = document.createElement("span");
       strong.className = "mtm-changelog-item-title";
-      strong.textContent = item.title;
+      appendFormattedReleaseNoteText(strong, item.title);
       li.appendChild(strong);
       if (item.description) {
         const desc = document.createElement("span");
         desc.className = "mtm-changelog-item-desc";
-        desc.textContent = item.description;
+        appendFormattedReleaseNoteText(desc, item.description);
         li.appendChild(desc);
       }
       ul.appendChild(li);

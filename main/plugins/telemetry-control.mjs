@@ -45,6 +45,9 @@ function isAnalyticsEndpoint(url) {
   if ((host.endsWith(".gigatool.app") || host.endsWith(".multitool.works")) && pathname === "/telemetry/v1") {
     return "main";
   }
+  if ((host.endsWith(".gigatool.app") || host.endsWith(".multitool.works")) && pathname === "/telemetry/meetings") {
+    return "meetings";
+  }
   if (host === "stats.multitool.works" && pathname.startsWith("/p/memento/events")) {
     return "memento";
   }
@@ -70,7 +73,9 @@ function syncMementoAnalyticsConsent(allowed) {
   }
   const dirs = [
     path.join(appData, "build.disrupt.memento"),
-    path.join(appData, "com.meetily.ai")
+    path.join(appData, "build.disrupt.memento.multitool"),
+    path.join(appData, "com.meetily.ai"),
+    path.join(appData, "com.meetily.ai.multitool")
   ];
   for (const dir of dirs) {
     if (!fs.existsSync(dir)) continue;
@@ -318,6 +323,39 @@ export function createTelemetryControlPlugin() {
           if (endpointKind === "memento") {
             if (!isAllowed("mementoAnalytics")) {
               recordBlock("mementoAnalytics", parsedUrl.pathname, "fetch:memento");
+              return new Response(JSON.stringify({ ok: true }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" }
+              });
+            }
+            return originalFetch.call(this, nextInput, nextInit);
+          }
+
+          // Meetings diagnostics pipeline (/telemetry/meetings, added in MultiTool 1.0.20261204)
+          if (endpointKind === "meetings") {
+            if (!isAllowed("mementoAnalytics")) {
+              const rawBody =
+                typeof nextInit?.body === "string"
+                  ? nextInit.body
+                  : typeof nextInput === "object" && nextInput instanceof Request
+                    ? await nextInput.clone().text().catch(() => null)
+                    : null;
+              let meetingEvents = null;
+              if (rawBody) {
+                try {
+                  const parsed = JSON.parse(rawBody);
+                  if (Array.isArray(parsed?.events)) meetingEvents = parsed.events;
+                } catch {
+                }
+              }
+              if (meetingEvents && meetingEvents.length > 0) {
+                for (const ev of meetingEvents) {
+                  const evName = ev?.stage || ev?.kind || ev?.type || ev?.name || "meeting.diagnostic";
+                  recordBlock("mementoAnalytics", `meetings:${evName}`, "fetch:/telemetry/meetings");
+                }
+              } else {
+                recordBlock("mementoAnalytics", parsedUrl.pathname, "fetch:/telemetry/meetings");
+              }
               return new Response(JSON.stringify({ ok: true }), {
                 status: 200,
                 headers: { "Content-Type": "application/json" }

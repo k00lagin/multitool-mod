@@ -577,7 +577,22 @@
 
 .mtm-changelog-item-title {
   display: block;
-  font-weight: 500;
+  font-weight: 400;
+}
+
+.mtm-changelog-strong {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.mtm-changelog-link {
+  color: var(--markdown-link, var(--deslop-green, #22c55e));
+  text-decoration: none;
+}
+
+.mtm-changelog-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .mtm-changelog-item-desc {
