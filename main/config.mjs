@@ -123,7 +123,9 @@ export const DEFAULT_CONFIG = Object.freeze({
     // Compact icon-only sidebar footer (Settings + Limits) and Theme toggle in window titlebar
     miniToolbars: true,
     // Replace titlebar text with stylized SVG wordmark and move sidebar toggle into icon logo spot
-    headerWordmark: true
+    headerWordmark: true,
+    // Merge chat title and right sidebar controls into the desktop window titlebar
+    unifiedTitlebar: true
   },
   sharing: {
     networkAccess: {
@@ -197,6 +199,9 @@ function normalizeConfig(raw) {
   }
   if (typeof a.headerWordmark === "boolean") {
     base.appearance.headerWordmark = a.headerWordmark;
+  }
+  if (typeof a.unifiedTitlebar === "boolean") {
+    base.appearance.unifiedTitlebar = a.unifiedTitlebar;
   }
 
   const s = raw.sharing && typeof raw.sharing === "object" ? raw.sharing : {};

@@ -12,6 +12,7 @@ import { initMultishefPicker } from "./plugins/multishef-picker.js";
 import { initUpdateToast } from "./plugins/update-toast.js";
 import { initMiniToolbars } from "./plugins/mini-toolbars.js";
 import { initHeaderWordmark } from "./plugins/header-wordmark.js";
+import { initUnifiedTitlebar } from "./plugins/unified-titlebar.js";
 
 function bootstrapRenderer() {
   if (window.__multitoolModRendererBooted) return;
@@ -35,6 +36,7 @@ function bootstrapRenderer() {
   initWindowIconSync();
   initMiniToolbars();
   initHeaderWordmark();
+  initUnifiedTitlebar();
   initMultishefPicker();
 
   console.log("[MultiToolMod] Renderer initialized");

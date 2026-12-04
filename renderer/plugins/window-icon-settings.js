@@ -284,7 +284,7 @@ export function extractTitlebarSvgSpec() {
   const svgEl =
     document.querySelector('[data-component="window-strip"] [data-mtm-brand-icon="true"] svg') ||
     [...document.querySelectorAll('[data-component="window-strip"] svg')].find(
-      (el) => !el.classList.contains("mtm-wordmark-svg") && !el.closest("button")
+      (el) => !el.classList.contains("mtm-wordmark-svg") && !el.closest("button") && !el.closest(".mtm-unified-bar")
     );
   let viewBox = FALLBACK_VIEWBOX;
   let vbWidth = FALLBACK_VB_WIDTH;
@@ -601,7 +601,8 @@ export function createWindowIconSettingsSection() {
         },
         appearance: {
           miniToolbars: true,
-          headerWordmark: true
+          headerWordmark: true,
+          unifiedTitlebar: true
         }
       };
 
@@ -1316,6 +1317,43 @@ export function createWindowIconSettingsSection() {
       wordmarkRow.appendChild(wordmarkActions);
       card.appendChild(wordmarkRow);
 
+      // =======================================================================
+      // 5) Unified window titlebar toggle row (enabled by default)
+      // =======================================================================
+      const unifiedRow = document.createElement("div");
+      unifiedRow.className = "mtm-row";
+      unifiedRow.setAttribute("data-slot", "field");
+      unifiedRow.setAttribute("data-orientation", "horizontal");
+
+      const unifiedMain = document.createElement("div");
+      unifiedMain.className = "mtm-row-main";
+      unifiedMain.setAttribute("data-slot", "field-content");
+
+      const unifiedTitle = document.createElement("div");
+      unifiedTitle.className = "mtm-row-title";
+      unifiedTitle.setAttribute("data-slot", "field-title");
+      const unifiedTitleSpan = document.createElement("span");
+      unifiedTitleSpan.textContent = t("Объединённый заголовок окна", "Unified window titlebar");
+      unifiedTitle.appendChild(unifiedTitleSpan);
+      unifiedMain.appendChild(unifiedTitle);
+
+      const unifiedActions = document.createElement("div");
+      unifiedActions.className = "mtm-row-actions";
+      unifiedActions.setAttribute("data-slot", "field-actions");
+
+      const unifiedSwitch = createSwitchButton({
+        checked: true,
+        ariaLabel: t("Объединённый заголовок окна", "Unified window titlebar"),
+        onToggle: (nextEnabled) => {
+          void handleAppearanceToggle("unifiedTitlebar", nextEnabled);
+        }
+      });
+
+      unifiedActions.appendChild(unifiedSwitch.el);
+      unifiedRow.appendChild(unifiedMain);
+      unifiedRow.appendChild(unifiedActions);
+      card.appendChild(unifiedRow);
+
       section.appendChild(themePopover);
       section.appendChild(menuEl);
       parent.appendChild(section);
@@ -1340,6 +1378,7 @@ export function createWindowIconSettingsSection() {
         regenItem.disabled = busy;
         miniSwitch.setChecked(config.appearance?.miniToolbars !== false);
         wordmarkSwitch.setChecked(config.appearance?.headerWordmark !== false);
+        unifiedSwitch.setChecked(config.appearance?.unifiedTitlebar !== false);
 
         segment.classList.toggle("mtm-master-off", !enabled);
 
