@@ -13,6 +13,7 @@ import { createThemeSwitcherPlugin } from "./plugins/theme-switcher.mjs";
 import { createNetworkSharingPlugin } from "./plugins/network-sharing.mjs";
 import { createSettingsTabPlugin } from "./plugins/settings-tab.mjs";
 import { createSidebarEdgePlugin } from "./plugins/sidebar-edge.mjs";
+import { createSidebarInboxPlugin } from "./plugins/sidebar-inbox.mjs";
 import { createContextTooltipPlugin } from "./plugins/context-tooltip.mjs";
 
 let initialized = false;
@@ -54,6 +55,7 @@ export async function bootstrap(env) {
   plugins.register(createNetworkSharingPlugin());
   plugins.register(createSettingsTabPlugin());
   plugins.register(createSidebarEdgePlugin());
+  plugins.register(createSidebarInboxPlugin());
   plugins.register(createContextTooltipPlugin());
   await plugins.initAll();
 

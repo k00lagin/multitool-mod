@@ -1,12 +1,183 @@
 /**
- * "Sidebar inbox" ("Сайдбар-инбокс") behavior mode — Phase 1:
- * - Merges the top sidebar actions (Search, Meetings, and New Chat) into a single
- *   horizontal row: `[🔍 Search]  [📅] [+]`.
- * - Uses CSS `display: contents` on Memento row wrappers so SolidJS reactive nodes
- *   remain in their original DOM parents intact.
- * - Provides native-matching rolling hover/focus tooltips for the icon-only
- *   Meetings and New Chat buttons.
+ * "Sidebar inbox" ("Сайдбар-инбокс") behavior mode:
+ * - Compact single-row top bar: Search + Meetings + Project Filter + New Chat (`+`).
+ * - Clicking `+` or pressing `Ctrl+N` opens the New Chat Command Palette with project
+ *   selection (`Ctrl+1..9`, `Ctrl+Alt+N` without project) and an integrated filesystem
+ *   path browser (`C:\...`, `~/...`, `/...`) that can open any folder as a new project
+ *   while simultaneously starting a new chat in it.
+ * - Global shortcuts: `Ctrl+Shift+N` (new chat in current project) and `Ctrl+Alt+N`
+ *   (new chat without project), layout-independent via `KeyboardEvent.code`.
+ * - Displays all saved unsent drafts (both new-chat drafts at the top of the sidebar
+ *   and draft indicators on existing chat rows) with hover "Удалить черновик" (`×`).
+ * - Unifies sidebar chats with project labels above each topic and displays the active
+ *   chat's project breadcrumb next to the title in the header.
  */
+
+const FILTER_STORAGE_KEY = "mtm.sidebarInbox.projectFilter";
+const ROUTE_STORAGE_KEY = "gigatool.desktop.route";
+
+const FOLDER_SVG = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M2 4.25A1.25 1.25 0 0 1 3.25 3h2.88c.36 0 .7.16.94.44l.66.77c.24.28.58.44.94.44h4.08A1.25 1.25 0 0 1 14 5.9v5.85A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75v-7.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`;
+const FOLDER_PLUS_SVG = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M2 4.25A1.25 1.25 0 0 1 3.25 3h2.88c.36 0 .7.16.94.44l.66.77c.24.28.58.44.94.44h4.08A1.25 1.25 0 0 1 14 5.9v5.85A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75v-7.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 7v3.5M6.25 8.75h3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
+const NO_PROJECT_SVG = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.5" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.4 2.1"/></svg>`;
+const SEARCH_MINI_SVG = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><circle cx="7.25" cy="7.25" r="4.5" stroke="currentColor" stroke-width="1.4"/><path d="m10.75 10.75 2.75 2.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+const CHECK_MINI_SVG = `<svg viewBox="0 0 12 12" width="9" height="9" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.9 8.5 9.5 3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ARROW_LEFT_SVG = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M10.25 3.75 6 8l4.25 4.25M6.25 8H13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const PARENT_UP_SVG = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><path d="M5.5 4 3 6.5 5.5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.25 6.5h6.25a3 3 0 0 1 3 3v2.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`;
+const DRAFT_PENCIL_SVG = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><path d="M8.5 3H4.25A1.75 1.75 0 0 0 2.5 4.75v7A1.75 1.75 0 0 0 4.25 13.5h7A1.75 1.75 0 0 0 13 11.75V7.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.65 2.6a1.2 1.2 0 0 1 1.7 1.7L8.2 9.45 6 10l.55-2.2 5.1-5.2Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const CLOSE_X_SVG = `<svg data-slot="icon-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.25 4.25 11.75 11.75M11.75 4.25 4.25 11.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+
+const BADGE_PALETTE = [
+  { bg: "rgba(99, 102, 241, 0.22)", fg: "#a5b4fc" },
+  { bg: "rgba(14, 165, 233, 0.22)", fg: "#7dd3fc" },
+  { bg: "rgba(16, 185, 129, 0.22)", fg: "#6ee7b7" },
+  { bg: "rgba(245, 158, 11, 0.22)", fg: "#fcd34d" },
+  { bg: "rgba(236, 72, 153, 0.22)", fg: "#f9a8d4" },
+  { bg: "rgba(168, 85, 247, 0.22)", fg: "#d8b4fe" },
+  { bg: "rgba(20, 184, 166, 0.22)", fg: "#5eead4" }
+];
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent || "");
+const MOD_LABEL = IS_MAC ? "⌘" : "Ctrl+";
+
+function getLang() {
+  return document.documentElement.lang === "en" ? "en" : "ru";
+}
+
+function t(ru, en) {
+  return getLang() === "en" ? en : ru;
+}
+
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function projectInitials(name) {
+  const clean = String(name || "").trim();
+  if (!clean) return "P";
+  const parts = clean.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
+
+function createProjectIconEl(project, size = 14) {
+  if (!project) {
+    const span = document.createElement("span");
+    span.className = "mtm-proj-icon-none";
+    span.style.width = `${size}px`;
+    span.style.height = `${size}px`;
+    span.innerHTML = NO_PROJECT_SVG;
+    return span;
+  }
+
+  if (project.icon?.url) {
+    const img = document.createElement("img");
+    img.className = "mtm-proj-icon-img";
+    img.src = project.icon.url;
+    img.alt = "";
+    img.width = size;
+    img.height = size;
+    img.style.width = `${size}px`;
+    img.style.height = `${size}px`;
+    return img;
+  }
+
+  const palette = BADGE_PALETTE[hashString(project.worktree || project.name) % BADGE_PALETTE.length];
+  const badge = document.createElement("span");
+  badge.className = "mtm-proj-icon-mono";
+  badge.style.width = `${size}px`;
+  badge.style.height = `${size}px`;
+  badge.style.background = palette.bg;
+  badge.style.color = palette.fg;
+  badge.style.fontSize = size >= 18 ? "9px" : "7.5px";
+  badge.textContent = projectInitials(project.name);
+  return badge;
+}
+
+function decodeBase64UrlSafe(slug) {
+  if (typeof slug !== "string" || !slug) return null;
+  try {
+    const padded = slug.replace(/-/g, "+").replace(/_/g, "/");
+    const padLen = (4 - (padded.length % 4)) % 4;
+    const bin = atob(padded + "=".repeat(padLen));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function parseSessionHref(href) {
+  if (typeof href !== "string") return null;
+  const m = href.match(/^\/([^/]+)\/session(?:\/([^/?#]+))?/);
+  if (!m) return null;
+  return {
+    dirSlug: m[1],
+    directory: decodeBase64UrlSafe(m[1]),
+    sessionId: m[2] ? decodeURIComponent(m[2]) : null
+  };
+}
+
+function normalizePathCompare(p) {
+  return String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function looksLikeFilesystemPath(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return false;
+  return /^(?:[a-zA-Z]:[\\/]?|\/|~(?:[\\/]|$)|\\\\)/.test(s);
+}
+
+function pathSeparatorFor(p) {
+  return /^[a-zA-Z]:/.test(p) || p.includes("\\") ? "\\" : "/";
+}
+
+function hasTrailingPathSep(p) {
+  return /[\\/]$/.test(p);
+}
+
+function directoryPartOf(p) {
+  if (hasTrailingPathSep(p)) return p;
+  const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  return idx < 0 ? p : p.slice(0, idx + 1);
+}
+
+function childPathOf(baseInput, folderName) {
+  const sep = pathSeparatorFor(baseInput);
+  return `${directoryPartOf(baseInput)}${folderName}${sep}`;
+}
+
+function loadSavedFilter() {
+  try {
+    const raw = sessionStorage.getItem(FILTER_STORAGE_KEY);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveFilter(val) {
+  try {
+    if (val) sessionStorage.setItem(FILTER_STORAGE_KEY, val);
+    else sessionStorage.removeItem(FILTER_STORAGE_KEY);
+  } catch {
+  }
+}
+
+function shortParentPath(worktree) {
+  if (typeof worktree !== "string") return "";
+  const normalized = worktree.replace(/\\/g, "/").replace(/\/+$/, "");
+  const idx = normalized.lastIndexOf("/");
+  if (idx <= 0) return "";
+  const parent = normalized.slice(0, idx);
+  return parent.length > 32 ? `…${parent.slice(-31)}` : parent;
+}
 
 export function initSidebarInbox() {
   if (window.__multitoolModSidebarInboxInit) return;
@@ -14,7 +185,66 @@ export function initSidebarInbox() {
 
   const api = window.multitoolMod;
   let enabled = true;
+  let selectedFilter = loadSavedFilter(); // null | "__none__" | project.worktree
   let scheduled = false;
+  let routerUnsub = null;
+
+  // Expose live getters for the `index-*.js` Sidebar Inbox protocol patch
+  window.__multitoolModInboxEnabled = () => enabled;
+  window.__multitoolModInboxFilter = () => selectedFilter;
+
+  function notifyInboxStateChanged() {
+    try {
+      window.dispatchEvent(new CustomEvent("mtm-inbox-state-changed"));
+    } catch {
+    }
+  }
+
+  function getInboxBridge() {
+    return window.__multitoolModInbox || null;
+  }
+
+  function getDraftsBridge() {
+    return window.__multitoolModDrafts || null;
+  }
+
+  function getCurrentRoute() {
+    const router = window.__multitoolModRouter;
+    if (router && typeof router.get === "function") {
+      try {
+        const val = router.get();
+        if (typeof val === "string" && val.startsWith("/")) return val;
+      } catch {
+      }
+    }
+    try {
+      const stored = sessionStorage.getItem(ROUTE_STORAGE_KEY);
+      if (stored && stored.startsWith("/")) return stored;
+    } catch {
+    }
+    return "/";
+  }
+
+  function setSelectedFilter(next) {
+    const normalized = typeof next === "string" && next.trim() ? next.trim() : null;
+    if (selectedFilter === normalized) return;
+    selectedFilter = normalized;
+    saveFilter(selectedFilter);
+    notifyInboxStateChanged();
+    scheduleSync();
+  }
+
+  function validateSelectedFilter() {
+    if (!selectedFilter || selectedFilter === "__none__") return;
+    const bridge = getInboxBridge();
+    if (!bridge) return;
+    const projects = bridge.getProjects?.() || [];
+    if (projects.length === 0) return;
+    const exists = projects.some((p) => p.worktree === selectedFilter);
+    if (!exists) {
+      setSelectedFilter(null);
+    }
+  }
 
   // Native-matching floating tooltip with smooth rolling transition between adjacent buttons
   const OPEN_DELAY_MS = 500;
@@ -32,6 +262,13 @@ export function initSidebarInbox() {
   let lastClosedAt = 0;
   let lastRect = null;
   const boundTooltipButtons = new WeakSet();
+
+  // Project Filter Popover state
+  let popoverEl = null;
+  let popoverAnchor = null;
+
+  // New Chat Command Palette modal state
+  let paletteEl = null;
 
   function ensureTooltipEl() {
     if (!tooltipEl) {
@@ -93,12 +330,20 @@ export function initSidebarInbox() {
     }, CLOSE_ANIM_MS);
   }
 
-  function computePosition(btn) {
+  function computePosition(btn, preferAbove = false) {
     const rect = btn.getBoundingClientRect();
     const tipW = tooltipEl.offsetWidth || 80;
     const tipH = tooltipEl.offsetHeight || 32;
     const gap = 8;
     const left = Math.max(8, Math.min(rect.left + rect.width / 2 - tipW / 2, window.innerWidth - tipW - 8));
+    if (preferAbove) {
+      const above = rect.top - tipH - gap >= 8;
+      return {
+        left: Math.round(left),
+        top: Math.round(above ? rect.top - tipH - gap : rect.bottom + gap),
+        placement: above ? "top" : "bottom"
+      };
+    }
     const below = rect.bottom + tipH + gap <= window.innerHeight - 8;
     const top = below ? rect.bottom + gap : Math.max(8, rect.top - tipH - gap);
     return {
@@ -136,8 +381,9 @@ export function initSidebarInbox() {
     el.replaceChildren(wrap);
   }
 
-  function openTooltipNow(btn, shouldRoll) {
+  function openTooltipNow(btn, shouldRoll, preferAbove = false) {
     if (!enabled || !btn || !btn.isConnected) return;
+    if (popoverAnchor === btn && popoverEl) return;
     const text = getButtonLabel(btn);
     if (!text) return;
     const keybind = getButtonKeybind(btn);
@@ -165,7 +411,7 @@ export function initSidebarInbox() {
     el.hidden = false;
     el.setAttribute("data-expanded", "");
 
-    const next = computePosition(btn);
+    const next = computePosition(btn, preferAbove);
     el.setAttribute("data-placement", next.placement);
     el.style.left = `${next.left}px`;
     el.style.top = `${next.top}px`;
@@ -193,8 +439,9 @@ export function initSidebarInbox() {
     }
   }
 
-  function showTooltip(btn, immediate = false) {
+  function showTooltip(btn, immediate = false, preferAbove = false) {
     if (!enabled || !btn || !btn.isConnected) return;
+    if (popoverAnchor === btn && popoverEl) return;
     const text = getButtonLabel(btn);
     if (!text) return;
 
@@ -207,14 +454,14 @@ export function initSidebarInbox() {
     tooltipAnchor = btn;
 
     if (immediate || withinRollWindow) {
-      openTooltipNow(btn, withinRollWindow);
+      openTooltipNow(btn, withinRollWindow, preferAbove);
       return;
     }
 
     openTimer = setTimeout(() => {
       openTimer = null;
       if (tooltipAnchor === btn) {
-        openTooltipNow(btn, false);
+        openTooltipNow(btn, false, preferAbove);
       }
     }, OPEN_DELAY_MS);
   }
@@ -230,7 +477,11 @@ export function initSidebarInbox() {
       bar &&
       relatedTarget instanceof Element &&
       bar.contains(relatedTarget) &&
-      Boolean(relatedTarget.closest('[data-mtm-inbox-btn="meetings"], [data-mtm-inbox-btn="new-chat"]'));
+      Boolean(
+        relatedTarget.closest(
+          '[data-mtm-inbox-btn="meetings"], [data-mtm-inbox-btn="filter"], [data-mtm-inbox-btn="new-chat"]'
+        )
+      );
 
     if (movingBetweenIcons) {
       clearTimeout(lingerTimer);
@@ -243,14 +494,14 @@ export function initSidebarInbox() {
     }
   }
 
-  function bindTooltip(btn) {
+  function bindTooltip(btn, { preferAbove = false } = {}) {
     if (!btn || boundTooltipButtons.has(btn)) return;
     boundTooltipButtons.add(btn);
 
-    btn.addEventListener("pointerenter", () => showTooltip(btn, false));
+    btn.addEventListener("pointerenter", () => showTooltip(btn, false, preferAbove));
     btn.addEventListener("pointerleave", (ev) => leaveTooltip(btn, ev.relatedTarget));
     btn.addEventListener("focusin", () => {
-      if (btn.matches(":focus-visible")) showTooltip(btn, true);
+      if (btn.matches(":focus-visible")) showTooltip(btn, true, preferAbove);
     });
     btn.addEventListener("focusout", () => {
       if (tooltipAnchor === btn) hideTooltip(false);
@@ -259,6 +510,888 @@ export function initSidebarInbox() {
       if (tooltipAnchor === btn) hideTooltip(true);
     });
   }
+
+  // ---- Project Filter Popover ----
+
+  function closeFilterPopover() {
+    if (popoverEl) {
+      popoverEl.remove();
+      popoverEl = null;
+    }
+    if (popoverAnchor) {
+      popoverAnchor.setAttribute("aria-expanded", "false");
+      popoverAnchor.removeAttribute("data-mtm-popover-open");
+      popoverAnchor = null;
+    }
+    document.removeEventListener("pointerdown", onPopoverDocPointerDown, true);
+    document.removeEventListener("keydown", onPopoverDocKeyDown, true);
+  }
+
+  function onPopoverDocPointerDown(ev) {
+    if (!popoverEl) return;
+    if (popoverEl.contains(ev.target) || popoverAnchor?.contains(ev.target)) return;
+    closeFilterPopover();
+  }
+
+  function onPopoverDocKeyDown(ev) {
+    if (!popoverEl) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const anchor = popoverAnchor;
+      closeFilterPopover();
+      anchor?.focus?.();
+    }
+  }
+
+  function getFilterTooltipLabel() {
+    if (!selectedFilter) return t("Фильтр по проектам", "Filter by project");
+    if (selectedFilter === "__none__") return t("Фильтр: Без проекта", "Filter: No project");
+    const projects = getInboxBridge()?.getProjects?.() || [];
+    const matched = projects.find((p) => p.worktree === selectedFilter);
+    return matched ? `${t("Проект", "Project")}: ${matched.name}` : t("Фильтр по проектам", "Filter by project");
+  }
+
+  function openFilterPopover(anchorBtn) {
+    if (popoverAnchor === anchorBtn && popoverEl) {
+      closeFilterPopover();
+      return;
+    }
+    closeFilterPopover();
+    closeNewChatPalette();
+    hideTooltip(true);
+
+    const bridge = getInboxBridge();
+    const projects = bridge?.getProjects?.() || [];
+    const showNoProject = Boolean(bridge?.hasNoProjectChats?.() || selectedFilter === "__none__");
+
+    const nameCounts = new Map();
+    for (const p of projects) {
+      nameCounts.set(p.name, (nameCounts.get(p.name) || 0) + 1);
+    }
+
+    const menu = document.createElement("div");
+    menu.className = "mtm-inbox-popover";
+    menu.setAttribute("role", "menu");
+
+    const searchWrap = document.createElement("div");
+    searchWrap.className = "mtm-inbox-popover-search";
+    searchWrap.innerHTML = `<span class="mtm-inbox-popover-search-icon">${SEARCH_MINI_SVG}</span>`;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "mtm-inbox-popover-input";
+    input.placeholder = t("Поиск проектов…", "Search projects…");
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    searchWrap.appendChild(input);
+    menu.appendChild(searchWrap);
+
+    const listEl = document.createElement("div");
+    listEl.className = "mtm-inbox-popover-list";
+    menu.appendChild(listEl);
+
+    let activeIdx = -1;
+    let currentItems = [];
+
+    function updateFocusHighlight() {
+      currentItems.forEach((btn, idx) => {
+        btn.classList.toggle("mtm-inbox-popover-item-focused", idx === activeIdx);
+      });
+      if (activeIdx >= 0 && currentItems[activeIdx]) {
+        currentItems[activeIdx].scrollIntoView?.({ block: "nearest" });
+      }
+    }
+
+    function createPopoverRow({ iconNode, label, sublabel, title, selected, onSelect }) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mtm-inbox-popover-item";
+      if (selected) btn.classList.add("mtm-inbox-popover-item-active");
+      btn.setAttribute("role", "menuitemradio");
+      btn.setAttribute("aria-checked", selected ? "true" : "false");
+      if (title) btn.title = title;
+
+      const iconWrap = document.createElement("span");
+      iconWrap.className = "mtm-inbox-popover-item-icon";
+      iconWrap.appendChild(iconNode);
+      if (selected) {
+        const check = document.createElement("span");
+        check.className = "mtm-inbox-popover-check-badge";
+        check.innerHTML = CHECK_MINI_SVG;
+        iconWrap.appendChild(check);
+      }
+
+      const textWrap = document.createElement("span");
+      textWrap.className = "mtm-inbox-popover-item-text";
+      const labelEl = document.createElement("span");
+      labelEl.className = "mtm-inbox-popover-item-label";
+      labelEl.textContent = label;
+      textWrap.appendChild(labelEl);
+      if (sublabel) {
+        const subEl = document.createElement("span");
+        subEl.className = "mtm-inbox-popover-item-sub";
+        subEl.textContent = sublabel;
+        textWrap.appendChild(subEl);
+      }
+
+      btn.appendChild(iconWrap);
+      btn.appendChild(textWrap);
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        onSelect();
+      });
+      return btn;
+    }
+
+    function renderList() {
+      const q = input.value.trim().toLowerCase();
+      listEl.replaceChildren();
+      currentItems = [];
+
+      const openLabel = t("Открыть проект", "Open project");
+      if (!q || openLabel.toLowerCase().includes(q) || "добавить проект".includes(q)) {
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "mtm-inbox-popover-svg-icon";
+        iconSpan.innerHTML = FOLDER_PLUS_SVG;
+        const row = createPopoverRow({
+          iconNode: iconSpan,
+          label: openLabel,
+          selected: false,
+          onSelect: () => {
+            closeFilterPopover();
+            bridge?.openProject?.();
+          }
+        });
+        listEl.appendChild(row);
+        currentItems.push(row);
+      }
+
+      const allLabel = t("Все чаты", "All chats");
+      if (!q || allLabel.toLowerCase().includes(q) || "все проекты".includes(q)) {
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "mtm-inbox-popover-svg-icon";
+        iconSpan.innerHTML = FOLDER_SVG;
+        const row = createPopoverRow({
+          iconNode: iconSpan,
+          label: allLabel,
+          selected: selectedFilter === null,
+          onSelect: () => {
+            setSelectedFilter(null);
+            closeFilterPopover();
+          }
+        });
+        listEl.appendChild(row);
+        currentItems.push(row);
+      }
+
+      const noProjLabel = t("Без проекта", "No project");
+      if (showNoProject && (!q || noProjLabel.toLowerCase().includes(q) || "no project".includes(q))) {
+        const row = createPopoverRow({
+          iconNode: createProjectIconEl(null, 16),
+          label: noProjLabel,
+          selected: selectedFilter === "__none__",
+          onSelect: () => {
+            setSelectedFilter("__none__");
+            closeFilterPopover();
+          }
+        });
+        listEl.appendChild(row);
+        currentItems.push(row);
+      }
+
+      for (const p of projects) {
+        if (q && !p.name.toLowerCase().includes(q) && !p.worktree.toLowerCase().includes(q)) {
+          continue;
+        }
+        const hasDupName = (nameCounts.get(p.name) || 0) > 1;
+        const row = createPopoverRow({
+          iconNode: createProjectIconEl(p, 18),
+          label: p.name,
+          sublabel: hasDupName ? shortParentPath(p.worktree) : "",
+          title: p.worktree,
+          selected: selectedFilter === p.worktree,
+          onSelect: () => {
+            setSelectedFilter(p.worktree);
+            closeFilterPopover();
+          }
+        });
+        listEl.appendChild(row);
+        currentItems.push(row);
+      }
+
+      if (currentItems.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "mtm-inbox-popover-empty";
+        empty.textContent = t("Проекты не найдены", "No projects found");
+        listEl.appendChild(empty);
+      }
+
+      activeIdx = currentItems.length > 0 && q ? 0 : -1;
+      updateFocusHighlight();
+    }
+
+    input.addEventListener("input", renderList);
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (currentItems.length > 0) {
+          activeIdx = (activeIdx + 1) % currentItems.length;
+          updateFocusHighlight();
+        }
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (currentItems.length > 0) {
+          activeIdx = activeIdx <= 0 ? currentItems.length - 1 : activeIdx - 1;
+          updateFocusHighlight();
+        }
+      } else if (ev.key === "Enter") {
+        if (activeIdx >= 0 && currentItems[activeIdx]) {
+          ev.preventDefault();
+          currentItems[activeIdx].click();
+        }
+      }
+    });
+
+    renderList();
+
+    document.body.appendChild(menu);
+    popoverEl = menu;
+    popoverAnchor = anchorBtn;
+    anchorBtn.setAttribute("aria-expanded", "true");
+    anchorBtn.setAttribute("data-mtm-popover-open", "true");
+
+    const rect = anchorBtn.getBoundingClientRect();
+    const menuW = Math.max(248, menu.offsetWidth || 260);
+    const menuH = Math.min(400, menu.offsetHeight || 220);
+    const gap = 6;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuW - 8));
+    const top = Math.min(window.innerHeight - menuH - 8, rect.bottom + gap);
+
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(Math.max(8, top))}px`;
+
+    requestAnimationFrame(() => input.focus());
+
+    document.addEventListener("pointerdown", onPopoverDocPointerDown, true);
+    document.addEventListener("keydown", onPopoverDocKeyDown, true);
+  }
+
+  // ---- New Chat Command Palette (Project Picker + Path Viewer / Directory Browser) ----
+
+  function closeNewChatPalette() {
+    if (!paletteEl) return;
+    paletteEl.remove();
+    paletteEl = null;
+    document.removeEventListener("keydown", onPaletteGlobalKeyDown, true);
+  }
+
+  function onPaletteGlobalKeyDown(ev) {
+    if (!paletteEl) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeNewChatPalette();
+    }
+  }
+
+  function openNewChatPalette() {
+    if (!enabled) {
+      getInboxBridge()?.openNewChatNoProject?.();
+      return;
+    }
+    if (paletteEl) {
+      closeNewChatPalette();
+      return;
+    }
+    closeFilterPopover();
+    hideTooltip(true);
+
+    const bridge = getInboxBridge();
+    const allProjects = bridge?.getProjects?.() || [];
+    const currentWorktree = bridge?.getCurrentProjectWorktree?.() || null;
+
+    // Sort so current project appears first (matching screenshot 1)
+    const orderedProjects = [...allProjects].sort((a, b) => {
+      if (currentWorktree && normalizePathCompare(a.worktree) === normalizePathCompare(currentWorktree)) return -1;
+      if (currentWorktree && normalizePathCompare(b.worktree) === normalizePathCompare(currentWorktree)) return 1;
+      return 0;
+    });
+
+    const backdrop = document.createElement("div");
+    backdrop.className = "mtm-cmd-backdrop";
+    backdrop.setAttribute("data-mtm-new-chat-palette", "true");
+
+    const modal = document.createElement("div");
+    modal.className = "mtm-cmd-modal";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-label", t("Новый чат в…", "New chat in…"));
+
+    const header = document.createElement("div");
+    header.className = "mtm-cmd-header";
+
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "mtm-cmd-back-btn";
+    backBtn.setAttribute("aria-label", t("Назад к поиску", "Back to search"));
+    backBtn.innerHTML = ARROW_LEFT_SVG;
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "mtm-cmd-input";
+    input.placeholder = t("Поиск или путь к папке…", "Search or type a folder path…");
+    input.autocomplete = "off";
+    input.spellcheck = false;
+
+    const addPathBtn = document.createElement("button");
+    addPathBtn.type = "button";
+    addPathBtn.className = "mtm-cmd-add-btn";
+    addPathBtn.hidden = true;
+    addPathBtn.innerHTML = `<span>${t("Добавить", "Add")}</span><kbd>Enter</kbd>`;
+
+    header.appendChild(backBtn);
+    header.appendChild(input);
+    header.appendChild(addPathBtn);
+
+    const body = document.createElement("div");
+    body.className = "mtm-cmd-body";
+
+    const sectionTitle = document.createElement("div");
+    sectionTitle.className = "mtm-cmd-section-title";
+    body.appendChild(sectionTitle);
+
+    const listEl = document.createElement("div");
+    listEl.className = "mtm-cmd-list";
+    listEl.setAttribute("role", "listbox");
+    body.appendChild(listEl);
+
+    const footer = document.createElement("div");
+    footer.className = "mtm-cmd-footer";
+
+    modal.appendChild(header);
+    modal.appendChild(body);
+    modal.appendChild(footer);
+    backdrop.appendChild(modal);
+
+    let mode = "projects"; // "projects" | "path"
+    let activeIdx = 0;
+    let currentActions = []; // { el, shortcutNum?, run(), stepIn?() }
+    let pathListing = null;
+    let pathReqSeq = 0;
+    let userArrowedInPath = false;
+
+    function openInProjectAndClose(worktree) {
+      closeNewChatPalette();
+      bridge?.openNewChatInProject?.(worktree);
+    }
+
+    function openNoProjectAndClose() {
+      closeNewChatPalette();
+      bridge?.openNewChatNoProject?.();
+    }
+
+    function updateHighlight() {
+      currentActions.forEach((item, idx) => {
+        const focused = idx === activeIdx;
+        item.el.classList.toggle("mtm-cmd-item-active", focused);
+        item.el.setAttribute("aria-selected", focused ? "true" : "false");
+      });
+      if (activeIdx >= 0 && currentActions[activeIdx]) {
+        currentActions[activeIdx].el.scrollIntoView?.({ block: "nearest" });
+      }
+    }
+
+    function renderFooter() {
+      footer.replaceChildren();
+      const hints = document.createElement("div");
+      hints.className = "mtm-cmd-hints";
+
+      if (mode === "path") {
+        hints.innerHTML = `
+          <span class="mtm-cmd-hint"><kbd>↑</kbd><kbd>↓</kbd> ${t("Навигация", "Navigate")}</span>
+          <span class="mtm-cmd-hint"><kbd>Backspace</kbd> ${t("Назад", "Back")}</span>
+          <span class="mtm-cmd-hint"><kbd>Esc</kbd> ${t("Закрыть", "Close")}</span>
+        `;
+        footer.appendChild(hints);
+
+        const explorerBtn = document.createElement("button");
+        explorerBtn.type = "button";
+        explorerBtn.className = "mtm-cmd-footer-action";
+        explorerBtn.textContent = t("Открыть в Проводнике", "Open in Explorer");
+        explorerBtn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const dir = pathListing?.exactIsDir
+            ? pathListing.resolvedPath
+            : pathListing?.listDirResolved || pathListing?.directory || input.value;
+          void api?.openPathInExplorer?.(dir).catch(() => {});
+        });
+        footer.appendChild(explorerBtn);
+      } else {
+        hints.innerHTML = `
+          <span class="mtm-cmd-hint"><kbd>↑</kbd><kbd>↓</kbd> ${t("Навигация", "Navigate")}</span>
+          <span class="mtm-cmd-hint"><kbd>Enter</kbd> ${t("Выбрать", "Select")}</span>
+          <span class="mtm-cmd-hint"><kbd>Backspace</kbd> ${t("Назад", "Back")}</span>
+          <span class="mtm-cmd-hint"><kbd>Esc</kbd> ${t("Закрыть", "Close")}</span>
+        `;
+        footer.appendChild(hints);
+
+        const browseBtn = document.createElement("button");
+        browseBtn.type = "button";
+        browseBtn.className = "mtm-cmd-footer-action";
+        browseBtn.textContent = t("Выбрать папку…", "Choose folder…");
+        browseBtn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeNewChatPalette();
+          bridge?.openProject?.();
+        });
+        footer.appendChild(browseBtn);
+      }
+    }
+
+    function renderProjectsMode() {
+      mode = "projects";
+      addPathBtn.hidden = true;
+      sectionTitle.textContent = t("Проекты", "Projects");
+      listEl.replaceChildren();
+      currentActions = [];
+
+      const q = input.value.trim().toLowerCase();
+      const rows = [];
+
+      // Build ordered entries: [Current project (if any), No project, other projects...]
+      let projShortcutIndex = 1;
+      const pushProject = (proj, isCurrent) => {
+        if (q && !proj.name.toLowerCase().includes(q) && !proj.worktree.toLowerCase().includes(q)) return;
+        const shortcutNum = projShortcutIndex <= 9 ? projShortcutIndex : null;
+        projShortcutIndex += 1;
+        rows.push({
+          kind: "project",
+          project: proj,
+          isCurrent,
+          shortcutNum,
+          shortcutText: shortcutNum ? `${MOD_LABEL}${shortcutNum}` : ""
+        });
+      };
+
+      const firstCurrent =
+        currentWorktree && orderedProjects.length > 0 && normalizePathCompare(orderedProjects[0].worktree) === normalizePathCompare(currentWorktree)
+          ? orderedProjects[0]
+          : null;
+
+      if (firstCurrent) {
+        pushProject(firstCurrent, true);
+      }
+
+      const noProjLabel = t("Без проекта", "No project");
+      if (!q || noProjLabel.toLowerCase().includes(q) || "no project".includes(q) || "home".includes(q)) {
+        rows.push({
+          kind: "none",
+          label: noProjLabel,
+          shortcutText: `${MOD_LABEL}Alt+N`
+        });
+      }
+
+      for (const proj of orderedProjects) {
+        if (firstCurrent && proj === firstCurrent) continue;
+        pushProject(proj, false);
+      }
+
+      for (const row of rows) {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = "mtm-cmd-item";
+        el.setAttribute("role", "option");
+
+        const iconWrap = document.createElement("span");
+        iconWrap.className = "mtm-cmd-item-icon";
+        iconWrap.appendChild(row.kind === "project" ? createProjectIconEl(row.project, 20) : createProjectIconEl(null, 18));
+
+        const main = document.createElement("span");
+        main.className = "mtm-cmd-item-main";
+        const titleEl = document.createElement("span");
+        titleEl.className = "mtm-cmd-item-title";
+        titleEl.textContent = row.kind === "project" ? row.project.name : row.label;
+        main.appendChild(titleEl);
+
+        if (row.kind === "project") {
+          const sub = document.createElement("span");
+          sub.className = "mtm-cmd-item-sub";
+          const parts = [];
+          if (row.isCurrent) parts.push(t("Текущий", "Current"));
+          parts.push(t("Локально", "Local"));
+          parts.push(row.project.worktree);
+          sub.textContent = parts.join(" · ");
+          main.appendChild(sub);
+        }
+
+        el.appendChild(iconWrap);
+        el.appendChild(main);
+
+        if (row.shortcutText) {
+          const kbd = document.createElement("span");
+          kbd.className = "mtm-cmd-item-shortcut";
+          kbd.textContent = row.shortcutText;
+          el.appendChild(kbd);
+        }
+
+        const run = () => {
+          if (row.kind === "project") openInProjectAndClose(row.project.worktree);
+          else openNoProjectAndClose();
+        };
+
+        const idx = currentActions.length;
+        el.addEventListener("mouseenter", () => {
+          activeIdx = idx;
+          updateHighlight();
+        });
+        el.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          run();
+        });
+
+        listEl.appendChild(el);
+        currentActions.push({ el, shortcutNum: row.shortcutNum || null, run });
+      }
+
+      if (currentActions.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "mtm-cmd-empty";
+        empty.textContent = t(
+          "Совпадений нет. Введите путь к папке (например, C:\\…), чтобы открыть её как проект.",
+          "No matching projects. Type a folder path (e.g. C:\\… or ~/…) to open it as a project."
+        );
+        listEl.appendChild(empty);
+      }
+
+      activeIdx = currentActions.length > 0 ? 0 : -1;
+      updateHighlight();
+      renderFooter();
+    }
+
+    function renderPathListing(listing) {
+      pathListing = listing;
+      mode = "path";
+      sectionTitle.textContent = t("Папки", "Folders");
+      addPathBtn.hidden = !listing?.exactIsDir;
+      listEl.replaceChildren();
+      currentActions = [];
+      userArrowedInPath = false;
+
+      if (listing?.parent) {
+        const upEl = document.createElement("button");
+        upEl.type = "button";
+        upEl.className = "mtm-cmd-item mtm-cmd-item-compact";
+        upEl.setAttribute("role", "option");
+        upEl.innerHTML = `<span class="mtm-cmd-item-icon mtm-cmd-folder-icon">${PARENT_UP_SVG}</span><span class="mtm-cmd-item-main"><span class="mtm-cmd-item-title">..</span></span>`;
+        const goUp = () => {
+          input.value = listing.parent;
+          void refreshInputMode();
+          input.focus();
+        };
+        const idx = currentActions.length;
+        upEl.addEventListener("mouseenter", () => {
+          activeIdx = idx;
+          updateHighlight();
+        });
+        upEl.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          goUp();
+        });
+        listEl.appendChild(upEl);
+        currentActions.push({ el: upEl, isParent: true, run: goUp, stepIn: goUp });
+      }
+
+      const entries = listing?.entries || [];
+      for (const entry of entries) {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = "mtm-cmd-item mtm-cmd-item-compact";
+        el.setAttribute("role", "option");
+
+        const iconWrap = document.createElement("span");
+        iconWrap.className = "mtm-cmd-item-icon mtm-cmd-folder-icon";
+        if (entry.isGitRepo) iconWrap.classList.add("mtm-cmd-folder-git");
+        iconWrap.innerHTML = FOLDER_SVG;
+
+        const main = document.createElement("span");
+        main.className = "mtm-cmd-item-main";
+        const titleEl = document.createElement("span");
+        titleEl.className = "mtm-cmd-item-title";
+        titleEl.textContent = entry.name;
+        main.appendChild(titleEl);
+
+        const openSubBtn = document.createElement("span");
+        openSubBtn.className = "mtm-cmd-folder-open-pill";
+        openSubBtn.textContent = t("Открыть", "Open");
+        openSubBtn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openInProjectAndClose(entry.path);
+        });
+
+        el.appendChild(iconWrap);
+        el.appendChild(main);
+        el.appendChild(openSubBtn);
+
+        const stepIn = () => {
+          input.value = childPathOf(input.value, entry.name);
+          void refreshInputMode();
+          input.focus();
+        };
+
+        const idx = currentActions.length;
+        el.addEventListener("mouseenter", () => {
+          activeIdx = idx;
+          updateHighlight();
+        });
+        el.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          stepIn();
+        });
+
+        listEl.appendChild(el);
+        currentActions.push({
+          el,
+          entry,
+          run: () => openInProjectAndClose(entry.path),
+          stepIn
+        });
+      }
+
+      if (currentActions.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "mtm-cmd-empty";
+        empty.textContent = listing?.ok
+          ? t("В этой папке нет подпапок", "No subfolders in this directory")
+          : t("Папка не найдена", "Folder not found");
+        listEl.appendChild(empty);
+      }
+
+      // Default highlight: first matching subfolder if present (skipping ".."), else 0
+      const firstFolderIdx = currentActions.findIndex((a) => !a.isParent);
+      activeIdx = firstFolderIdx >= 0 ? firstFolderIdx : currentActions.length > 0 ? 0 : -1;
+      updateHighlight();
+      renderFooter();
+    }
+
+    async function refreshInputMode() {
+      const val = input.value;
+      if (!looksLikeFilesystemPath(val)) {
+        pathReqSeq += 1;
+        pathListing = null;
+        renderProjectsMode();
+        return;
+      }
+
+      mode = "path";
+      const seq = ++pathReqSeq;
+      try {
+        const res = await api?.browsePath?.(val);
+        if (seq !== pathReqSeq || !paletteEl) return;
+        renderPathListing(res || { ok: false, entries: [] });
+      } catch {
+        if (seq !== pathReqSeq || !paletteEl) return;
+        renderPathListing({ ok: false, entries: [] });
+      }
+    }
+
+    function returnToGlobalSearch() {
+      closeNewChatPalette();
+      bridge?.openGlobalSearch?.();
+    }
+
+    backBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (mode === "path") {
+        input.value = "";
+        void refreshInputMode();
+        input.focus();
+      } else {
+        returnToGlobalSearch();
+      }
+    });
+
+    addPathBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (pathListing?.exactIsDir && pathListing.resolvedPath) {
+        openInProjectAndClose(pathListing.resolvedPath);
+      }
+    });
+
+    input.addEventListener("input", () => {
+      void refreshInputMode();
+    });
+
+    input.addEventListener("keydown", (ev) => {
+      const mod = IS_MAC ? ev.metaKey : ev.ctrlKey;
+
+      // Quick shortcuts while palette is open
+      if (mod && !ev.shiftKey && !ev.altKey && ev.code >= "Digit1" && ev.code <= "Digit9") {
+        const digit = Number(ev.code.slice(5));
+        const match = currentActions.find((a) => a.shortcutNum === digit);
+        if (match) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          match.run();
+          return;
+        }
+      }
+      if (mod && ev.altKey && !ev.shiftKey && ev.code === "KeyN") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openNoProjectAndClose();
+        return;
+      }
+      if (mod && ev.shiftKey && !ev.altKey && ev.code === "KeyN") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeNewChatPalette();
+        bridge?.openNewChatInCurrentProject?.();
+        return;
+      }
+
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (currentActions.length > 0) {
+          activeIdx = (activeIdx + 1) % currentActions.length;
+          if (mode === "path") userArrowedInPath = true;
+          updateHighlight();
+        }
+        return;
+      }
+      if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (currentActions.length > 0) {
+          activeIdx = activeIdx <= 0 ? currentActions.length - 1 : activeIdx - 1;
+          if (mode === "path") userArrowedInPath = true;
+          updateHighlight();
+        }
+        return;
+      }
+
+      if (mode === "path") {
+        const sel = activeIdx >= 0 ? currentActions[activeIdx] : null;
+        if (ev.key === "Tab" || (ev.key === "ArrowRight" && input.selectionStart === input.value.length && input.selectionEnd === input.value.length)) {
+          if (sel?.stepIn) {
+            ev.preventDefault();
+            sel.stepIn();
+          }
+          return;
+        }
+        if (
+          ev.key === "Backspace" &&
+          input.selectionStart === input.value.length &&
+          input.selectionEnd === input.value.length &&
+          hasTrailingPathSep(input.value) &&
+          pathListing?.parent
+        ) {
+          ev.preventDefault();
+          input.value = pathListing.parent;
+          void refreshInputMode();
+          return;
+        }
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          if (sel?.isParent) {
+            sel.stepIn();
+            return;
+          }
+          if (mod && pathListing?.exactIsDir) {
+            openInProjectAndClose(pathListing.resolvedPath);
+            return;
+          }
+          if (userArrowedInPath && sel?.stepIn) {
+            sel.stepIn();
+            return;
+          }
+          if (pathListing?.exactIsDir) {
+            openInProjectAndClose(pathListing.resolvedPath);
+            return;
+          }
+          if (sel?.stepIn) {
+            sel.stepIn();
+          }
+          return;
+        }
+      } else {
+        if (ev.key === "Backspace" && input.value === "") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          returnToGlobalSearch();
+          return;
+        }
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          if (activeIdx >= 0 && currentActions[activeIdx]) {
+            currentActions[activeIdx].run();
+          }
+          return;
+        }
+      }
+    });
+
+    backdrop.addEventListener("pointerdown", (ev) => {
+      if (ev.target === backdrop) {
+        closeNewChatPalette();
+      }
+    });
+
+    document.body.appendChild(backdrop);
+    paletteEl = backdrop;
+    renderProjectsMode();
+    requestAnimationFrame(() => input.focus());
+    document.addEventListener("keydown", onPaletteGlobalKeyDown, true);
+  }
+
+  window.__multitoolModOpenNewChatPalette = openNewChatPalette;
+
+  // Global keyboard shortcuts (layout-independent via `ev.code`, works on RU & EN layouts)
+  window.addEventListener(
+    "keydown",
+    (ev) => {
+      if (!enabled) return;
+      const mod = IS_MAC ? ev.metaKey : ev.ctrlKey;
+      if (!mod || ev.code !== "KeyN") return;
+
+      // Ctrl+Alt+N -> New chat without project
+      if (ev.altKey && !ev.shiftKey) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeNewChatPalette();
+        closeFilterPopover();
+        getInboxBridge()?.openNewChatNoProject?.();
+        return;
+      }
+
+      // Ctrl+Shift+N -> New chat in current project
+      if (ev.shiftKey && !ev.altKey) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeNewChatPalette();
+        closeFilterPopover();
+        getInboxBridge()?.openNewChatInCurrentProject?.();
+        return;
+      }
+
+      // Ctrl+N -> Open New Chat Command Palette
+      if (!ev.shiftKey && !ev.altKey) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openNewChatPalette();
+      }
+    },
+    true
+  );
+
+  // ---- Sidebar Top Action Bar ----
 
   function findSidebarTopSections() {
     const results = [];
@@ -288,14 +1421,428 @@ export function initSidebarInbox() {
     return results;
   }
 
+  function ensureFilterButton(topSection) {
+    let filterBtn = topSection.querySelector('button[data-mtm-inbox-btn="filter"]');
+    if (!filterBtn) {
+      filterBtn = document.createElement("button");
+      filterBtn.type = "button";
+      filterBtn.className = "mtm-inbox-filter-btn";
+      filterBtn.setAttribute("data-mtm-inbox-btn", "filter");
+      filterBtn.setAttribute("aria-haspopup", "menu");
+      filterBtn.setAttribute("aria-expanded", "false");
+      filterBtn.innerHTML = `<span class="mtm-inbox-filter-icon">${FOLDER_SVG}</span>`;
+      filterBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openFilterPopover(filterBtn);
+      });
+      topSection.appendChild(filterBtn);
+      bindTooltip(filterBtn);
+    }
+
+    const projects = getInboxBridge()?.getProjects?.() || [];
+    const activeProject =
+      selectedFilter && selectedFilter !== "__none__"
+        ? projects.find((p) => p.worktree === selectedFilter) || null
+        : null;
+
+    const iconWrap = filterBtn.querySelector(".mtm-inbox-filter-icon");
+    if (iconWrap) {
+      const iconKey =
+        selectedFilter === "__none__"
+          ? "__none__"
+          : activeProject
+            ? `${activeProject.worktree}|${activeProject.name}|${activeProject.icon?.url || ""}`
+            : "__all__";
+      if (iconWrap.getAttribute("data-mtm-filter-icon-key") !== iconKey) {
+        iconWrap.setAttribute("data-mtm-filter-icon-key", iconKey);
+        if (selectedFilter === "__none__") {
+          iconWrap.replaceChildren(createProjectIconEl(null, 16));
+        } else if (activeProject) {
+          iconWrap.replaceChildren(createProjectIconEl(activeProject, 18));
+        } else {
+          iconWrap.innerHTML = FOLDER_SVG;
+        }
+      }
+    }
+
+    const label = getFilterTooltipLabel();
+    if (filterBtn.getAttribute("aria-label") !== label) {
+      filterBtn.setAttribute("aria-label", label);
+    }
+    const isActive = selectedFilter !== null;
+    if (isActive) {
+      if (filterBtn.getAttribute("data-mtm-filter-active") !== "true") {
+        filterBtn.setAttribute("data-mtm-filter-active", "true");
+      }
+    } else if (filterBtn.hasAttribute("data-mtm-filter-active")) {
+      filterBtn.removeAttribute("data-mtm-filter-active");
+    }
+  }
+
+  // ---- Saved Unsent New-Chat Drafts Section (Top of Sidebar) ----
+
+  function createNativeDraftDeleteButton(label, onDelete) {
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.setAttribute("data-component", "button");
+    delBtn.setAttribute("data-variant", "ghost");
+    delBtn.setAttribute("data-size", "icon-compact");
+    delBtn.setAttribute("data-mtm-draft-delete", "true");
+    delBtn.setAttribute("aria-label", label);
+    delBtn.innerHTML = `<span data-component="icon" data-size="small">${CLOSE_X_SVG}</span>`;
+    bindTooltip(delBtn, { preferAbove: true });
+    delBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideTooltip(true);
+      onDelete(delBtn);
+    });
+    return delBtn;
+  }
+
+  function draftMatchesFilter(project) {
+    if (!selectedFilter) return true;
+    if (selectedFilter === "__none__") return !project;
+    return Boolean(project && normalizePathCompare(project.worktree) === normalizePathCompare(selectedFilter));
+  }
+
+  function ensureSidebarDraftsSection() {
+    const scrolls = document.querySelectorAll('[data-component="sidebar"] [data-component="sidebar-scroll"]');
+    if (!enabled) {
+      for (const el of document.querySelectorAll("[data-mtm-inbox-drafts]")) el.remove();
+      return;
+    }
+
+    const bridge = getInboxBridge();
+    const draftsBridge = getDraftsBridge();
+    const allDrafts = draftsBridge?.listDrafts?.() || [];
+    const pendingHomeDir = bridge?.getPendingHomeDir?.() || null;
+    const curRoute = getCurrentRoute();
+    const noProjLabel = t("Без проекта", "No project");
+    const deleteDraftLabel = t("Удалить черновик", "Delete draft");
+
+    // Only parked unsent new-chat drafts (`sessionId === null` && `parked !== false`)
+    // appear in the dedicated top Drafts section: a fresh draft stays hidden while the
+    // user is actively composing in it and appears once they leave for another chat.
+    const unsentDrafts = [];
+    for (const d of allDrafts) {
+      if (d.sessionId) continue;
+      if (d.parked === false) continue;
+      const isHomeDraft = Boolean(d.isHomeDraft || d.dirSlug === "__mtm_home__");
+      const decodedDir = isHomeDraft ? null : decodeBase64UrlSafe(d.dirSlug);
+      const project = decodedDir ? bridge?.getProjectForDirectory?.(decodedDir) || null : null;
+      if (!draftMatchesFilter(project)) continue;
+
+      const isPendingHome =
+        isHomeDraft ||
+        (!project &&
+          Boolean(
+            (pendingHomeDir && decodedDir && normalizePathCompare(decodedDir) === normalizePathCompare(pendingHomeDir)) ||
+              !decodedDir
+          ));
+      const draftQuery = d.draftId ? `?draft=${encodeURIComponent(d.draftId)}` : "";
+      const targetRoute = isPendingHome ? `/${draftQuery}` : `/${d.dirSlug}/session${draftQuery}`;
+      const isActive = d.draftId
+        ? curRoute === targetRoute
+        : targetRoute === "/"
+          ? curRoute === "/"
+          : curRoute === targetRoute || (curRoute.startsWith(`${targetRoute}?`) && !/[?&]draft=/.test(curRoute));
+
+      unsentDrafts.push({
+        ...d,
+        decodedDir,
+        project,
+        targetRoute,
+        isActive
+      });
+    }
+
+    for (const scroll of scrolls) {
+      const topBar = scroll.querySelector('[data-mtm-inbox-bar="true"]');
+      let section = scroll.querySelector("[data-mtm-inbox-drafts]");
+
+      if (!topBar || unsentDrafts.length === 0) {
+        if (section) section.remove();
+        continue;
+      }
+
+      if (!section) {
+        section = document.createElement("div");
+        section.className = "mtm-inbox-drafts-section";
+        section.setAttribute("data-mtm-inbox-drafts", "true");
+        scroll.insertBefore(section, topBar.nextSibling);
+      } else if (section.previousElementSibling !== topBar) {
+        scroll.insertBefore(section, topBar.nextSibling);
+      }
+
+      const sig = unsentDrafts
+        .map((d) => `${d.dirSlug}|${d.draftId || ""}|${d.text}|${d.project?.worktree || ""}|${d.isActive ? 1 : 0}`)
+        .join("\n");
+      if (section.getAttribute("data-mtm-drafts-sig") === sig) continue;
+      section.setAttribute("data-mtm-drafts-sig", sig);
+
+      const cards = unsentDrafts.map((d) => {
+        const card = document.createElement("div");
+        card.className = "mtm-inbox-draft-card";
+        card.setAttribute("role", "button");
+        card.setAttribute("tabindex", "0");
+        if (d.isActive) card.setAttribute("data-active", "true");
+
+        const topRow = document.createElement("div");
+        topRow.className = "mtm-inbox-draft-top";
+
+        const pencil = document.createElement("span");
+        pencil.className = "mtm-draft-pencil-icon";
+        pencil.innerHTML = DRAFT_PENCIL_SVG;
+
+        const projIcon = createProjectIconEl(d.project, 13);
+        const projName = document.createElement("span");
+        projName.className = "mtm-inbox-project-name";
+        projName.textContent = d.project ? d.project.name : noProjLabel;
+
+        topRow.appendChild(pencil);
+        topRow.appendChild(projIcon);
+        topRow.appendChild(projName);
+
+        const textRow = document.createElement("div");
+        textRow.className = "mtm-inbox-draft-text";
+        textRow.textContent = d.text;
+
+        const actionsWrap = document.createElement("div");
+        actionsWrap.className = "mtm-inbox-draft-actions";
+        const delBtn = createNativeDraftDeleteButton(deleteDraftLabel, () => {
+          void draftsBridge?.clearDraft?.(d.dirSlug, d.rawSessionId ?? null);
+        });
+        actionsWrap.appendChild(delBtn);
+
+        card.appendChild(topRow);
+        card.appendChild(textRow);
+        card.appendChild(actionsWrap);
+
+        const openDraft = () => {
+          bridge?.navigateToRoute?.(d.targetRoute);
+        };
+        card.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openDraft();
+        });
+        card.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            openDraft();
+          }
+        });
+
+        return card;
+      });
+
+      section.replaceChildren(...cards);
+    }
+  }
+
+  // ---- Per-Chat Sidebar Project Line (above chat title) + Existing-Chat Draft Indicator ----
+
+  function ensureSidebarProjectBadges() {
+    const rows = document.querySelectorAll('[data-component="sidebar"] [data-session-id]');
+    if (!enabled) {
+      for (const row of rows) {
+        row.removeAttribute("data-mtm-inbox-row");
+        row.removeAttribute("data-mtm-has-draft");
+        const link = row.querySelector('a[href*="/session/"]') || row.querySelector("a");
+        link?.removeAttribute("data-mtm-inbox-link");
+        row.querySelector("[data-mtm-inbox-project]")?.remove();
+        row.querySelector('[data-mtm-draft-delete="true"]')?.remove();
+      }
+      return;
+    }
+
+    const bridge = getInboxBridge();
+    const draftsBridge = getDraftsBridge();
+    const noProjLabel = t("Без проекта", "No project");
+    const deleteDraftLabel = t("Удалить черновик", "Delete draft");
+
+    for (const row of rows) {
+      const sessionId = row.getAttribute("data-session-id");
+      if (!sessionId) continue;
+      const link = row.querySelector('a[href*="/session/"]') || row.querySelector("a");
+      if (!link) continue;
+
+      const parsed = parseSessionHref(link.getAttribute("href"));
+      const project = bridge?.getProjectForSession?.(sessionId, parsed?.directory || null) ?? null;
+      const draft = draftsBridge?.getDraftForSession?.(sessionId) ?? null;
+
+      if (row.getAttribute("data-mtm-inbox-row") !== "true") {
+        row.setAttribute("data-mtm-inbox-row", "true");
+      }
+      if (link.getAttribute("data-mtm-inbox-link") !== "true") {
+        link.setAttribute("data-mtm-inbox-link", "true");
+      }
+      if (draft) {
+        if (row.getAttribute("data-mtm-has-draft") !== "true") {
+          row.setAttribute("data-mtm-has-draft", "true");
+        }
+      } else if (row.hasAttribute("data-mtm-has-draft")) {
+        row.removeAttribute("data-mtm-has-draft");
+      }
+
+      const key =
+        (project ? `${project.worktree}|${project.name}|${project.icon?.url || ""}` : `__none__|${noProjLabel}`) +
+        `|draft:${draft ? "1" : "0"}`;
+
+      let badge = link.querySelector("[data-mtm-inbox-project]");
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "mtm-inbox-project-row";
+        badge.setAttribute("data-mtm-inbox-project", "true");
+        link.insertBefore(badge, link.firstChild);
+      } else if (link.firstElementChild !== badge) {
+        link.insertBefore(badge, link.firstChild);
+      }
+
+      if (badge.getAttribute("data-mtm-proj-key") !== key) {
+        badge.setAttribute("data-mtm-proj-key", key);
+        const nodes = [];
+        if (draft) {
+          const pencil = document.createElement("span");
+          pencil.className = "mtm-draft-pencil-icon";
+          pencil.innerHTML = DRAFT_PENCIL_SVG;
+          nodes.push(pencil);
+        }
+        nodes.push(createProjectIconEl(project, 13));
+        const nameEl = document.createElement("span");
+        nameEl.className = "mtm-inbox-project-name";
+        nameEl.textContent = project ? project.name : noProjLabel;
+        nodes.push(nameEl);
+
+        badge.replaceChildren(...nodes);
+        badge.title = project ? project.worktree : noProjLabel;
+      }
+
+      // Mount/remove the delete-draft button inside the row's native hover actions container
+      // alongside the stock "..." (more options) and pin buttons, with matching native styles.
+      const dotsBtn = row.querySelector('button[aria-haspopup="menu"]');
+      const actionsRow = dotsBtn?.parentElement && dotsBtn.parentElement !== row ? dotsBtn.parentElement : null;
+      const existingDelBtn = row.querySelector('[data-mtm-draft-delete="true"]');
+      if (draft && actionsRow) {
+        let delBtn = existingDelBtn;
+        if (!delBtn) {
+          delBtn = createNativeDraftDeleteButton(deleteDraftLabel, (btn) => {
+            const dir = btn.getAttribute("data-mtm-draft-dir") || "";
+            const sid = btn.getAttribute("data-mtm-draft-sid") || "";
+            if (dir && sid) {
+              void getDraftsBridge()?.clearDraft?.(dir, sid);
+            }
+          });
+        }
+        if (delBtn.getAttribute("aria-label") !== deleteDraftLabel) {
+          delBtn.setAttribute("aria-label", deleteDraftLabel);
+        }
+        if (delBtn.getAttribute("data-mtm-draft-dir") !== draft.dirSlug) {
+          delBtn.setAttribute("data-mtm-draft-dir", draft.dirSlug);
+        }
+        if (delBtn.getAttribute("data-mtm-draft-sid") !== sessionId) {
+          delBtn.setAttribute("data-mtm-draft-sid", sessionId);
+        }
+        if (delBtn.parentElement !== actionsRow || actionsRow.firstElementChild !== delBtn) {
+          actionsRow.insertBefore(delBtn, actionsRow.firstChild);
+        }
+      } else if (existingDelBtn) {
+        existingDelBtn.remove();
+      }
+    }
+  }
+
+  // ---- Chat Header Project Breadcrumb (next to topic) ----
+
+  function ensureHeaderProjectBreadcrumb() {
+    const owners = document.querySelectorAll("[data-session-titlebar-owner]");
+    if (!enabled) {
+      for (const el of document.querySelectorAll("[data-mtm-header-project]")) {
+        el.remove();
+      }
+      return;
+    }
+
+    const bridge = getInboxBridge();
+    const parsed = parseSessionHref(getCurrentRoute());
+    const project =
+      parsed && bridge
+        ? bridge.getProjectForSession?.(parsed.sessionId, parsed.directory) ||
+          bridge.getProjectForDirectory?.(parsed.directory) ||
+          null
+        : null;
+
+    for (const owner of owners) {
+      const existing = owner.querySelector("[data-mtm-header-project]");
+      const inSplitPane = Boolean(owner.closest('[data-component="split-pane"]'));
+      const chrome = owner.querySelector("[data-titlebar-no-drag]");
+      const titleEl = owner.querySelector('[data-slot="session-title-child"]');
+
+      if (inSplitPane || !project || !chrome || !titleEl) {
+        if (existing) existing.remove();
+        continue;
+      }
+
+      const key = `${project.worktree}|${project.name}|${project.icon?.url || ""}`;
+      let wrap = existing;
+      if (!wrap) {
+        wrap = document.createElement("span");
+        wrap.className = "mtm-header-project";
+        wrap.setAttribute("data-mtm-header-project", "true");
+        chrome.insertBefore(wrap, chrome.firstChild);
+      } else if (chrome.firstElementChild !== wrap) {
+        chrome.insertBefore(wrap, chrome.firstChild);
+      }
+
+      if (wrap.getAttribute("data-mtm-proj-key") !== key) {
+        wrap.setAttribute("data-mtm-proj-key", key);
+        const badgeBtn = document.createElement("button");
+        badgeBtn.type = "button";
+        badgeBtn.className = "mtm-header-project-badge";
+        badgeBtn.title = project.worktree;
+        badgeBtn.appendChild(createProjectIconEl(project, 15));
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "mtm-header-project-name";
+        nameSpan.textContent = project.name;
+        badgeBtn.appendChild(nameSpan);
+        badgeBtn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          setSelectedFilter(selectedFilter === project.worktree ? null : project.worktree);
+        });
+
+        const sep = document.createElement("span");
+        sep.className = "mtm-header-project-sep";
+        sep.setAttribute("aria-hidden", "true");
+        sep.textContent = "/";
+
+        wrap.replaceChildren(badgeBtn, sep);
+      }
+    }
+  }
+
+  function attachRouterListener() {
+    const router = window.__multitoolModRouter;
+    if (!router || typeof router.listen !== "function" || routerUnsub) return;
+    routerUnsub = router.listen(() => {
+      scheduleSync();
+    });
+  }
+
   function syncDom() {
     scheduled = false;
+    attachRouterListener();
+    validateSelectedFilter();
 
     if (enabled) {
       document.documentElement.setAttribute("data-mtm-sidebar-inbox", "true");
     } else {
       document.documentElement.removeAttribute("data-mtm-sidebar-inbox");
       hideTooltip(true);
+      closeFilterPopover();
+      closeNewChatPalette();
     }
 
     const bars = findSidebarTopSections();
@@ -325,6 +1872,7 @@ export function initSidebarInbox() {
           }
           bindTooltip(meetingsBtn);
         }
+        ensureFilterButton(topSection);
       } else {
         topSection.removeAttribute("data-mtm-inbox-bar");
         searchBtn.removeAttribute("data-mtm-inbox-btn");
@@ -332,8 +1880,13 @@ export function initSidebarInbox() {
         meetingsBtn?.removeAttribute("data-mtm-inbox-btn");
         meetingsHoverRow?.removeAttribute("data-mtm-inbox-memento-row");
         meetingsRoot?.removeAttribute("data-mtm-inbox-memento-root");
+        topSection.querySelector('button[data-mtm-inbox-btn="filter"]')?.remove();
       }
     }
+
+    ensureSidebarDraftsSection();
+    ensureSidebarProjectBadges();
+    ensureHeaderProjectBreadcrumb();
   }
 
   function scheduleSync() {
@@ -349,18 +1902,35 @@ export function initSidebarInbox() {
       return;
     }
     enabled = val;
+    notifyInboxStateChanged();
     syncDom();
   }
 
+  notifyInboxStateChanged();
   syncDom();
 
   const observer = new MutationObserver(() => scheduleSync());
   observer.observe(document.documentElement, { childList: true, subtree: true });
 
+  window.addEventListener("mtm-router-ready", () => {
+    attachRouterListener();
+    scheduleSync();
+  });
+  window.addEventListener("mtm-inbox-projects-changed", () => {
+    validateSelectedFilter();
+    scheduleSync();
+  });
+  window.addEventListener("mtm-drafts-changed", () => {
+    scheduleSync();
+  });
+
   if (api) {
     api.getConfig?.()
       .then((cfg) => {
         setEnabled(cfg?.behavior?.sidebarInbox !== false);
+        if (cfg?.behavior?.sidebarInbox !== false) {
+          getInboxBridge()?.scanDrafts?.();
+        }
       })
       .catch(() => {
       });
