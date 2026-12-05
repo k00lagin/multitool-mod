@@ -55,7 +55,9 @@ const modApi = {
     const handler = (_event, state) => cb(state);
     ipcRenderer.on("mod:sharing-state", handler);
     return () => ipcRenderer.removeListener("mod:sharing-state", handler);
-  }
+  },
+  browsePath: (inputPath) => ipcRenderer.invoke("mod:inbox:browse-path", inputPath),
+  openPathInExplorer: (dirPath) => ipcRenderer.invoke("mod:inbox:open-in-explorer", dirPath)
 };
 
 try {

@@ -1968,7 +1968,7 @@ html[data-mtm-unified-titlebar="true"] [data-split-main][data-mtm-side-panel-doc
 }
 
 /* ============================================================================
- * Sidebar Inbox ("Сайдбар-инбокс") — Single-row Search + Meetings + New Chat bar
+ * Sidebar Inbox ("Сайдбар-инбокс") — Compact Bar, Project Filter, Flat List, Header Breadcrumb
  * ============================================================================ */
 
 html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-bar="true"] {
@@ -1998,7 +1998,7 @@ html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-memento-root="true"] > :not(
 
 /* Keep active meeting recording capsule accessible below the compact bar */
 html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-memento-root="true"] > :is(.memento-record-capsule, :has(.memento-record-capsule)) {
-  order: 4;
+  order: 5;
   flex: 1 0 100%;
   display: flex;
   justify-content: center;
@@ -2019,16 +2019,21 @@ html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="search"] {
   transition: background-color 100ms ease, color 100ms ease;
 }
 
-/* Right: compact icon-only Meetings & New Chat buttons */
+/* Right: compact icon-only Meetings, Project Filter & New Chat buttons */
 html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="meetings"],
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="filter"],
 html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] {
   position: relative;
+  display: inline-flex !important;
   flex: 0 0 32px !important;
   width: 32px !important;
   height: 32px !important;
   min-width: 32px !important;
   padding: 0 !important;
   gap: 0 !important;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   justify-content: center !important;
   align-items: center !important;
   border-radius: 10px !important;
@@ -2040,8 +2045,20 @@ html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="meetings"] {
   order: 2;
 }
 
-html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] {
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="filter"] {
   order: 3;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] {
+  order: 4;
+}
+
+.mtm-inbox-filter-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
 }
 
 html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="meetings"] > span.truncate,
@@ -2050,10 +2067,17 @@ html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] [data-compon
   display: none !important;
 }
 
-/* Override Tailwind v4 `@layer utilities` `.group-hover/row:!inline-flex` (!important in earlier layer wins) */
+/* Override Tailwind v4 `@layer utilities` `!important` classes (!important in earlier layer wins) */
 @layer base {
   html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] [data-component="keybind"] {
     display: none !important;
+  }
+
+  /* Make room for 3 hover action buttons ([×] [...] [📌]) on chat rows that have a saved draft */
+  html[data-mtm-sidebar-inbox="true"] [data-mtm-has-draft="true"]:hover > div:first-child,
+  html[data-mtm-sidebar-inbox="true"] [data-mtm-has-draft="true"]:focus-within > div:first-child,
+  html[data-mtm-sidebar-inbox="true"] [data-mtm-has-draft="true"][data-menu-open] > div:first-child {
+    padding-right: 90px !important;
   }
 }
 
@@ -2078,7 +2102,683 @@ html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn]:active:not(:disabled) {
 }
 
 html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn][aria-current="page"],
-html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn][aria-pressed="true"] {
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn][aria-pressed="true"],
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn][data-mtm-popover-open="true"],
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="filter"][data-mtm-filter-active="true"] {
   background-color: var(--state-selected, var(--deslop-primary-10, rgba(127, 127, 127, 0.16))) !important;
   color: var(--deslop-primary, var(--foreground)) !important;
+}
+
+/* Remove collapsible "Чаты" (and fallback "Проекты") section headers in inbox mode */
+html[data-mtm-sidebar-inbox="true"] [data-section-label]:has([data-telemetry-action="sidebar.section.chats.toggle"]),
+html[data-mtm-sidebar-inbox="true"] [data-section-label]:has([data-telemetry-action="sidebar.section.projects.toggle"]) {
+  display: none !important;
+}
+
+/* Project icon badges (shared by popover, sidebar chat rows & chat header) */
+.mtm-proj-icon-mono,
+.mtm-proj-icon-img,
+.mtm-proj-icon-none {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
+.mtm-proj-icon-mono {
+  font-family: var(--font-family-sans);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  user-select: none;
+}
+
+.mtm-proj-icon-img {
+  object-fit: cover;
+  display: block;
+}
+
+.mtm-proj-icon-none {
+  color: var(--deslop-primary-45, var(--muted-foreground));
+  opacity: 0.85;
+}
+
+/* ---- Project Filter Popover ---- */
+.mtm-inbox-popover {
+  position: fixed;
+  z-index: 10060;
+  width: 268px;
+  max-width: calc(100vw - 16px);
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised-stronger-non-alpha, var(--surface-raised-base, var(--background-base, #1d1d1d)));
+  color: var(--foreground);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--font-family-sans);
+}
+
+.mtm-inbox-popover-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 9px;
+  border-bottom: 1px solid var(--border);
+  transition: border-color 120ms ease;
+}
+
+.mtm-inbox-popover-search:focus-within {
+  border-bottom-color: var(--deslop-blue, #38bdf8);
+}
+
+.mtm-inbox-popover-search-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.mtm-inbox-popover-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: 400 13.5px / 18px var(--font-family-sans);
+}
+
+.mtm-inbox-popover-input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.mtm-inbox-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.mtm-inbox-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--deslop-primary-85, var(--foreground));
+  font: 400 13.5px / 18px var(--font-family-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 90ms ease, color 90ms ease;
+}
+
+.mtm-inbox-popover-item:hover,
+.mtm-inbox-popover-item-focused {
+  background: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.14)));
+  color: var(--foreground);
+}
+
+.mtm-inbox-popover-item-active {
+  background: var(--state-selected, var(--deslop-primary-12, rgba(127, 127, 127, 0.18)));
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.mtm-inbox-popover-item-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.mtm-inbox-popover-svg-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--deslop-primary-60, var(--muted-foreground));
+}
+
+.mtm-inbox-popover-check-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: var(--deslop-teal, #2dd4bf);
+  color: #0b161a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 1.5px var(--surface-raised-stronger-non-alpha, #1d1d1d);
+}
+
+.mtm-inbox-popover-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.mtm-inbox-popover-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mtm-inbox-popover-item-sub {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mtm-inbox-popover-empty {
+  padding: 12px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+
+/* ---- Sidebar Chat Row: Project Line ABOVE Topic (and optional Remote Host BELOW) ---- */
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-link="true"] {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  align-content: center !important;
+  row-gap: 2px;
+  padding-top: 6px !important;
+  padding-bottom: 6px !important;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-link="true"] .mtm-inbox-project-row {
+  order: -1;
+  flex: 0 0 100% !important;
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--deslop-primary-50, var(--text-weak, var(--muted-foreground)));
+  font-family: var(--font-family-sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 15px;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-link="true"] .mtm-inbox-project-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-link="true"] [data-row-title] {
+  order: 0;
+  flex: 1 1 1px !important;
+  min-width: 0 !important;
+  color: var(--deslop-primary, var(--foreground)) !important;
+  font-weight: 500;
+  line-height: 18px !important;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-link="true"] .mtm-sidebar-host-row {
+  order: 2;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-row="true"]:is([data-selected], :has(.active)) .mtm-inbox-project-row {
+  color: var(--deslop-primary-60, var(--text-weak, var(--muted-foreground)));
+}
+
+/* ---- Chat Header: Project Breadcrumb Next to Topic ---- */
+.mtm-header-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 220px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.mtm-header-project-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 0;
+  max-width: 196px;
+  padding: 0 7px 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--deslop-primary-60, var(--muted-foreground));
+  font: 400 14px / 20px var(--font-family-sans);
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.mtm-header-project-badge:hover {
+  background: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.14)));
+  color: var(--deslop-primary, var(--foreground));
+}
+
+.mtm-header-project-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mtm-header-project-sep {
+  color: var(--deslop-primary-35, var(--text-weak, var(--muted-foreground)));
+  font: 400 14px / 20px var(--font-family-sans);
+  padding: 0 1px;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+/* ---- Saved Drafts in Sidebar (New-chat drafts + existing-chat draft indicators) ---- */
+.mtm-inbox-drafts-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--deslop-primary-10, var(--border));
+}
+
+.mtm-inbox-draft-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 100ms ease;
+}
+
+.mtm-inbox-draft-card:hover,
+.mtm-inbox-draft-card:focus-visible,
+.mtm-inbox-draft-card:focus-within {
+  padding-right: 34px;
+}
+
+.mtm-inbox-draft-card:hover,
+.mtm-inbox-draft-card:focus-visible {
+  background-color: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.14)));
+  outline: none;
+}
+
+.mtm-inbox-draft-card[data-active="true"] {
+  background-color: var(--state-selected, var(--deslop-primary-12, rgba(127, 127, 127, 0.18)));
+}
+
+.mtm-inbox-draft-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--deslop-primary-50, var(--text-weak, var(--muted-foreground)));
+  font-family: var(--font-family-sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 15px;
+}
+
+.mtm-inbox-draft-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--deslop-primary, var(--foreground));
+  font-family: var(--font-family-sans);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.mtm-draft-pencil-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #eab308;
+}
+
+/* Native-matching right-side hover actions slot on unsent draft cards */
+.mtm-inbox-draft-actions {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease;
+}
+
+.mtm-inbox-draft-card:hover .mtm-inbox-draft-actions,
+.mtm-inbox-draft-card:focus-within .mtm-inbox-draft-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* ---- New Chat Command Palette Modal (centered identically to Ctrl+K) ---- */
+.mtm-cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10070;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+.mtm-cmd-modal {
+  width: min(100vw - 16px, 640px);
+  max-height: min(100vh - 16px, 512px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised-stronger-non-alpha, var(--surface-raised-base, var(--background-base, #1b222a)));
+  color: var(--foreground);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+  font-family: var(--font-family-sans);
+}
+
+.mtm-cmd-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-weaker-base, var(--border));
+}
+
+.mtm-cmd-back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--deslop-primary-60, var(--muted-foreground));
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 90ms ease, color 90ms ease;
+}
+
+.mtm-cmd-back-btn:hover {
+  background: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.14)));
+  color: var(--foreground);
+}
+
+.mtm-cmd-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: 400 15px / 22px var(--font-family-sans);
+}
+
+.mtm-cmd-input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.mtm-cmd-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 6px 0 11px;
+  border: 1px solid var(--deslop-primary-20, var(--border));
+  border-radius: 9px;
+  background: var(--deslop-primary-8, rgba(127, 127, 127, 0.14));
+  color: var(--foreground);
+  font: 500 13px / 18px var(--font-family-sans);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+.mtm-cmd-add-btn:hover {
+  background: var(--deslop-primary-12, rgba(127, 127, 127, 0.22));
+  border-color: var(--deslop-primary-35, var(--border));
+}
+
+.mtm-cmd-add-btn[hidden] {
+  display: none;
+}
+
+.mtm-cmd-add-btn kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--deslop-primary-10, rgba(127, 127, 127, 0.18));
+  color: var(--deslop-primary-70, var(--muted-foreground));
+  font: 500 11.5px / 16px var(--font-family-sans);
+}
+
+.mtm-cmd-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0 6px;
+}
+
+.mtm-cmd-section-title {
+  padding: 2px 16px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  user-select: none;
+}
+
+.mtm-cmd-list {
+  flex: 1;
+  min-height: 0;
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px;
+}
+
+.mtm-cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 80ms ease;
+}
+
+.mtm-cmd-item-compact {
+  padding: 7px 10px;
+}
+
+.mtm-cmd-item-active {
+  background: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.16)));
+}
+
+.mtm-cmd-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.mtm-cmd-folder-icon {
+  color: var(--deslop-primary-60, var(--muted-foreground));
+}
+
+.mtm-cmd-folder-git {
+  color: var(--deslop-blue, #60a5fa);
+}
+
+.mtm-cmd-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mtm-cmd-item-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mtm-cmd-item-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mtm-cmd-item-shortcut {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--deslop-primary-50, var(--muted-foreground));
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.mtm-cmd-folder-open-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--deslop-primary-10, rgba(127, 127, 127, 0.16));
+  color: var(--deslop-primary-80, var(--foreground));
+  font-size: 11.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 90ms ease, background-color 90ms ease;
+}
+
+.mtm-cmd-item:hover .mtm-cmd-folder-open-pill,
+.mtm-cmd-item-active .mtm-cmd-folder-open-pill {
+  opacity: 1;
+}
+
+.mtm-cmd-folder-open-pill:hover {
+  background: var(--deslop-primary-16, rgba(127, 127, 127, 0.28));
+}
+
+.mtm-cmd-empty {
+  padding: 18px 14px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--muted-foreground);
+}
+
+.mtm-cmd-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border-weaker-base, var(--border));
+  background: var(--deslop-primary-3, rgba(0, 0, 0, 0.12));
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.mtm-cmd-hints {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mtm-cmd-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mtm-cmd-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--deslop-primary-12, var(--border));
+  background: var(--deslop-primary-6, rgba(127, 127, 127, 0.12));
+  color: var(--deslop-primary-80, var(--foreground));
+  font: 500 11px / 16px var(--font-family-sans);
+}
+
+.mtm-cmd-footer-action {
+  border: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--deslop-primary-70, var(--muted-foreground));
+  font: 400 12px / 16px var(--font-family-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 90ms ease, color 90ms ease;
+}
+
+.mtm-cmd-footer-action:hover {
+  background: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.14)));
+  color: var(--foreground);
 }
