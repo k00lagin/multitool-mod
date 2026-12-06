@@ -1153,6 +1153,17 @@ html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn="limits"] {
   order: 2;
 }
 
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn-wrap="theme"],
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn="theme"] {
+  order: 3;
+}
+
+html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn-wrap="theme"] {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
 html[data-mtm-mini-toolbars="true"] [data-mtm-mini-btn] > span.truncate {
   display: none !important;
 }

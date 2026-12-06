@@ -1,9 +1,8 @@
 /**
  * "Mini toolbars" appearance mode:
- * - Converts the sidebar footer's "Settings" and "Limits" rows into compact
- *   icon-only buttons arranged horizontally with hover/focus tooltips.
- * - Moves the desktop ThemeToggle button into the window titlebar strip,
- *   immediately to the left of the native Windows window controls.
+ * - Converts the sidebar footer's "Settings", "Limits", and "Theme" controls into
+ *   compact icon-only buttons arranged horizontally (Settings → Limits → Theme)
+ *   with hover/focus tooltips.
  *
  * Uses CSS `display: contents` on the Settings row wrapper so SolidJS `<Show>`
  * markers inside the sidebar footer stay in their original parent intact.
@@ -16,11 +15,6 @@ export function initMiniToolbars() {
   const api = window.multitoolMod;
   let enabled = true;
   let scheduled = false;
-
-  // Track the reparented ThemeToggle wrapper so we can cleanly restore it when disabled
-  let movedThemeWrap = null;
-  let originalThemeParent = null;
-  let titlebarSlot = null;
 
   // Native-matching floating tooltip with smooth rolling transition between adjacent buttons
   const OPEN_DELAY_MS = 500;
@@ -247,61 +241,6 @@ export function initMiniToolbars() {
     return results;
   }
 
-  function restoreThemeToggle() {
-    if (movedThemeWrap && originalThemeParent && originalThemeParent.isConnected) {
-      movedThemeWrap.removeAttribute("data-mtm-slot-item");
-      if (movedThemeWrap.parentElement !== originalThemeParent) {
-        originalThemeParent.appendChild(movedThemeWrap);
-      }
-    }
-    movedThemeWrap = null;
-    originalThemeParent = null;
-    if (titlebarSlot) {
-      if (titlebarSlot.childElementCount === 0) {
-        titlebarSlot.remove();
-      }
-      titlebarSlot = null;
-    }
-  }
-
-  function moveThemeToggleToTitlebar(desktopSettingsWrap) {
-    const strip = document.querySelector('[data-component="window-strip"]');
-    if (!strip) return;
-
-    // Ensure slot exists inside window-strip
-    if (!titlebarSlot || !titlebarSlot.isConnected || titlebarSlot.parentElement !== strip) {
-      titlebarSlot = strip.querySelector(".mtm-titlebar-slot");
-      if (!titlebarSlot) {
-        titlebarSlot = document.createElement("div");
-        titlebarSlot.className = "mtm-titlebar-slot";
-        titlebarSlot.setAttribute("data-titlebar-no-drag", "");
-        strip.appendChild(titlebarSlot);
-      }
-    }
-
-    // Check if our previously moved theme toggle is still alive inside the slot
-    if (movedThemeWrap && movedThemeWrap.parentElement === titlebarSlot && originalThemeParent?.isConnected) {
-      return;
-    }
-
-    // If sidebar re-rendered a fresh ThemeToggle, remove any orphaned copy in the slot
-    if (movedThemeWrap && (!originalThemeParent || !originalThemeParent.isConnected)) {
-      movedThemeWrap.remove();
-      movedThemeWrap = null;
-      originalThemeParent = null;
-    }
-
-    const themeBtn = desktopSettingsWrap.querySelector('button[data-telemetry-action="settings.theme.toggle"]');
-    if (!themeBtn) return;
-    const themeWrap = themeBtn.parentElement === desktopSettingsWrap ? themeBtn : themeBtn.parentElement;
-    if (!themeWrap || themeWrap === desktopSettingsWrap) return;
-
-    originalThemeParent = desktopSettingsWrap;
-    movedThemeWrap = themeWrap;
-    themeWrap.setAttribute("data-mtm-slot-item", "theme");
-    titlebarSlot.appendChild(themeWrap);
-  }
-
   function syncDom() {
     scheduled = false;
 
@@ -310,11 +249,16 @@ export function initMiniToolbars() {
     } else {
       document.documentElement.removeAttribute("data-mtm-mini-toolbars");
       hideTooltip(true);
-      restoreThemeToggle();
     }
 
     const footers = findSidebarFooters();
     for (const { footer, settingsWrap, settingsBtn } of footers) {
+      const themeBtn = settingsWrap.querySelector('button[data-telemetry-action="settings.theme.toggle"]');
+      const themeWrap =
+        themeBtn && themeBtn.parentElement && themeBtn.parentElement !== settingsWrap
+          ? themeBtn.parentElement
+          : null;
+
       if (enabled) {
         footer.setAttribute("data-mtm-mini-footer", "true");
         settingsWrap.setAttribute("data-mtm-mini-settings-wrap", "true");
@@ -329,15 +273,23 @@ export function initMiniToolbars() {
           }
         }
 
-        // Move desktop sidebar's ThemeToggle into the window titlebar
-        const isDesktop = Boolean(footer.closest('[data-component="sidebar-nav-desktop"]'));
-        if (isDesktop) {
-          moveThemeToggleToTitlebar(settingsWrap);
+        // Keep ThemeToggle in the left sidebar footer, immediately to the right of Limits
+        if (themeBtn) {
+          themeBtn.setAttribute("data-mtm-mini-btn", "theme");
+        }
+        if (themeWrap) {
+          themeWrap.setAttribute("data-mtm-mini-btn-wrap", "theme");
         }
       } else {
         footer.removeAttribute("data-mtm-mini-footer");
         settingsWrap.removeAttribute("data-mtm-mini-settings-wrap");
         settingsBtn.removeAttribute("data-mtm-mini-btn");
+        if (themeBtn) {
+          themeBtn.removeAttribute("data-mtm-mini-btn");
+        }
+        if (themeWrap) {
+          themeWrap.removeAttribute("data-mtm-mini-btn-wrap");
+        }
         for (const child of footer.children) {
           if (child instanceof HTMLElement && child.hasAttribute("data-mtm-mini-btn")) {
             child.removeAttribute("data-mtm-mini-btn");
