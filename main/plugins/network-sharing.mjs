@@ -10,7 +10,10 @@ import {
   createEndpointDiscovery,
   parseDirectConnectionInput
 } from "../network/endpoints.mjs";
+import { createMultihostMultiplexer } from "../network/multiplexer.mjs";
+import { makeVirtualDir } from "../../renderer/shared/virtual-directory.js";
 
+const RENDERER_ORIGIN = "oc://renderer";
 const DIRECT_PROTOCOL_VERSION = 1;
 const PEER_PROBE_TIMEOUT_MS = 4500;
 const PEER_BACKGROUND_PROBE_TIMEOUT_MS = 2500;
@@ -121,7 +124,7 @@ function sendJson(req, res, statusCode, payload) {
  * - Prevents cross-host homeChats/pinnedSessions reconciliation from deleting chats
  *   that belong to another computer.
  */
-export function transformIndexServerBridge(code) {
+export function transformIndexServerBridge(code, initialSessionPeers = {}) {
   if (!code.includes("createMemoryHistory")) {
     return { applied: false, skipped: true, code, note: "Not main app bundle" };
   }
@@ -152,12 +155,43 @@ export function transformIndexServerBridge(code) {
     patched = patched.replace(
       routerAnchorRe,
       `const routerHistory = createMemoryHistory();\n` +
+        `const __mtmSetRoute = routerHistory.set;\n` +
+        `routerHistory.set = (entry) => __mtmSetRoute({ ...entry, value: __mtmScopeSessionRoute(entry.value, __mtmChatDirectory) });\n` +
         `if (typeof window !== "undefined") {\n` +
         `  window.__multitoolModRouter = routerHistory;\n` +
         `  window.dispatchEvent(new CustomEvent("mtm-router-ready"));\n` +
         `}`
     );
     notes.push("routerHistory bridge");
+  }
+
+  const layoutChatsRe = /const\s+homeChats\s*=\s*createMemo\(\(\)\s*=>\s*(store\d+)\.homeChats\s*\?\?\s*\[\]\);/;
+  if (layoutChatsRe.test(patched)) {
+    patched = patched.replace(layoutChatsRe, (match, store) => {
+      const setStore = `set${store[0].toUpperCase()}${store.slice(1)}`;
+      return (
+        `const [__mtmChatRevision, __mtmSetChatRevision] = createSignal(0);\n` +
+        `    const __mtmUpdateChatRevision = () => __mtmSetChatRevision((n) => n + 1);\n` +
+        `    window.addEventListener("mtm-session-visibility-changed", __mtmUpdateChatRevision);\n` +
+        `    onCleanup(() => window.removeEventListener("mtm-session-visibility-changed", __mtmUpdateChatRevision));\n` +
+        `    createEffect(() => {\n` +
+        `      __mtmChatRevision();\n` +
+        `      if (!ready()) return;\n` +
+        `      for (const key of ["homeChats", "pinnedSessions"]) {\n` +
+        `        for (const [index, item] of (${store}[key] || []).entries()) {\n` +
+        `          const directory = __mtmChatDirectory(item.directory, item.sessionID);\n` +
+        `          if (directory !== item.directory) ${setStore}(key, index, "directory", directory);\n` +
+        `        }\n` +
+        `      }\n` +
+        `    });\n` +
+        `    ${match}`
+      );
+    });
+    patched = patched.replace(
+      "cached2 && cached2.title === chat.title && cached2.time?.updated === updated",
+      "cached2 && cached2.directory === chat.directory && cached2.title === chat.title && cached2.time?.updated === updated"
+    );
+    notes.push("stored chat directory migration");
   }
 
   const sessionCreatedRe = /(if\s*\(\s*created\s*\)\s*\{\s*\n?\s*seed\(\s*sessionDirectory\s*,\s*created\s*\)\s*;)/;
@@ -176,7 +210,7 @@ export function transformIndexServerBridge(code) {
   if (settlePendingRe.test(patched)) {
     patched = patched.replace(
       settlePendingRe,
-      `const $1 = layout.homeChats.list().filter(($2) => $2.directory === directory && !$2.title && (typeof window === "undefined" || window.__multitoolModIsSessionOnCurrentServer?.($2.sessionID) !== false));`
+      `const $1 = layout.homeChats.list().filter(($2) => $2.directory === directory && !$2.title && (typeof window === "undefined" || window.__multitoolModIsSessionOnCurrentServer?.($2.sessionID, $2.directory) !== false));`
     );
     notes.push("homeChats cross-host guard");
   }
@@ -186,7 +220,7 @@ export function transformIndexServerBridge(code) {
   if (pinned404Re.test(patched)) {
     patched = patched.replace(
       pinned404Re,
-      `if (result.response.status === 404 && (typeof window === "undefined" || window.__multitoolModIsSessionOnCurrentServer?.(pin.sessionID) !== false)) layout.pinnedSessions.unpin(pin.directory, pin.sessionID);`
+      `if (result.response.status === 404 && (typeof window === "undefined" || window.__multitoolModIsSessionOnCurrentServer?.(pin.sessionID, pin.directory) !== false)) layout.pinnedSessions.unpin(pin.directory, pin.sessionID);`
     );
     notes.push("pinnedSessions cross-host guard");
   }
@@ -241,7 +275,7 @@ export function transformIndexServerBridge(code) {
         `  const homeChatRows = createMemo(() => {\n` +
         `    __mtmSessionVisRev();\n` +
         `    return sortedSidebarSessions(homeChatEntries(), sortNow()).filter(\n` +
-        `      (row) => typeof window === "undefined" || window.__multitoolModIsSessionVisible?.(row.id) !== false\n` +
+        `      (row) => typeof window === "undefined" || window.__multitoolModIsSessionVisible?.(row.id, row.directory) !== false\n` +
         `    );\n` +
         `  });`
     );
@@ -257,7 +291,7 @@ export function transformIndexServerBridge(code) {
             .replace("hydratedPinnedRevision();", "hydratedPinnedRevision();\n    __mtmSessionVisRev();")
             .replace(
               "pins.flatMap((pin) => {",
-              `pins.flatMap((pin) => {\n      if (typeof window !== "undefined" && window.__multitoolModIsSessionVisible?.(pin.sessionID) === false) return [];`
+              `pins.flatMap((pin) => {\n      if (typeof window !== "undefined" && window.__multitoolModIsSessionVisible?.(pin.sessionID, pin.directory) === false) return [];`
             )
       );
       notes.push("pinnedSessions visibility filter");
@@ -270,12 +304,63 @@ export function transformIndexServerBridge(code) {
         homeChatTotalRe,
         `homeChatTotal: () => {\n` +
           `      __mtmSessionVisRev();\n` +
-          `      return layout.homeChats.list().filter((chat) => !layout.pinnedSessions.isPinned(chat.directory, chat.sessionID) && !homeChatProjects().has(chat.sessionID) && (typeof window === "undefined" || window.__multitoolModIsSessionVisible?.(chat.sessionID) !== false)).length;\n` +
+          `      return layout.homeChats.list().filter((chat) => !layout.pinnedSessions.isPinned(chat.directory, chat.sessionID) && !homeChatProjects().has(chat.sessionID) && (typeof window === "undefined" || window.__multitoolModIsSessionVisible?.(chat.sessionID, chat.directory) !== false)).length;\n` +
           `    },`
       );
       notes.push("homeChatTotal visibility filter");
     }
   }
+
+  // Guard local-only Electron APIs when inspecting a scoped virtual remote directory (`mtm-peer://...`)
+  const computerUseRe =
+    /(if\s*\(\s*directory\s*!==\s*"global"\s*&&\s*platform\d*\.computerUseGetState\s*&&\s*server\.isLocal\(\))/;
+  if (computerUseRe.test(patched)) {
+    patched = patched.replace(
+      computerUseRe,
+      (full) => `${full} && !__mtmParseVirtualDir(directory)`
+    );
+    notes.push("remote computerUse guard");
+  }
+
+  const canRevealRe =
+    /const\s+canReveal\s*=\s*createMemo\(\(\)\s*=>\s*canUseNativeFileMenu\((platform\d*),\s*!!server\.isLocal\(\)\)\);/;
+  if (canRevealRe.test(patched)) {
+    patched = patched.replace(
+      canRevealRe,
+      (_full, platVar) =>
+        `const canReveal = createMemo(() => canUseNativeFileMenu(${platVar}, !!server.isLocal() && !__mtmParseVirtualDir(sdk.directory)));`
+    );
+    notes.push("remote canReveal guard");
+  }
+
+  const mediaShownRe =
+    /(const\s+shown\d*\s*=\s*\(\)\s*=>\s*!!server\.isLocal\(\))(\s*&&\s*\(picture\(\)\s*&&\s*!!platform\d*\.readFileAsDataUrl)/;
+  if (mediaShownRe.test(patched)) {
+    patched = patched.replace(
+      mediaShownRe,
+      (_full, head, tail) => `${head} && !__mtmParseVirtualDir(sdk.directory)${tail}`
+    );
+    notes.push("remote media preview guard");
+  }
+
+  const imageMenuRe = /function ImageMenu\(props\) \{[\s\S]*?(?=^\})/m;
+  if (imageMenuRe.test(patched)) {
+    patched = patched.replace(imageMenuRe, (menu) => menu
+      .replace("const server = useServer();", "const server = useServer();\n  const __mtmImageSdk = useSDK();")
+      .replaceAll("!!server.isLocal()", "!!server.isLocal() && !__mtmParseVirtualDir(__mtmImageSdk.directory)")
+    );
+    notes.push("remote ImageMenu guard");
+  }
+
+  const peersJson = JSON.stringify(initialSessionPeers);
+  patched =
+    `import { makeVirtualDir as __mtmMakeVirtualDir, parseVirtualDir as __mtmParseVirtualDir, scopeSessionRoute as __mtmScopeSessionRoute } from "/__mod__/shared/virtual-directory.js";\n` +
+    `const __mtmInitialSessionPeers = JSON.parse(${JSON.stringify(peersJson)});\n` +
+    `function __mtmChatDirectory(directory, sessionId) {\n` +
+    `  const livePeer = window.__multitoolModGetSessionPeerId?.(sessionId);\n` +
+    `  const peer = livePeer === undefined && Object.hasOwn(__mtmInitialSessionPeers, sessionId) ? __mtmInitialSessionPeers[sessionId] : livePeer;\n` +
+    `  return __mtmMakeVirtualDir(peer, directory);\n` +
+    `}\n` + patched;
 
   return {
     applied: true,
@@ -299,18 +384,40 @@ export function transformHomeRemoteDir(code) {
     return { applied: false, code, note: "homePromptDirectory anchor not found" };
   }
   const replacement =
-    `const [mtmRemoteHomeDir] = createResource(\n` +
-    `    () => (!server.isLocal() && server.current?.http?.url) ? { url: server.current.http.url, generation: homeChatFolders.generation() } : void 0,\n` +
-    `    async () => {\n` +
+    `const [mtmTargetPeer, setMtmTargetPeer] = createSignal(\n` +
+    `    typeof window !== "undefined" ? window.__multitoolModGetHomeTargetPeer?.() || null : null\n` +
+    `  );\n` +
+    `  if (typeof window !== "undefined") {\n` +
+    `    const __mtmOnTarget = () => setMtmTargetPeer(window.__multitoolModGetHomeTargetPeer?.() || null);\n` +
+    `    window.addEventListener("mtm-home-target-changed", __mtmOnTarget);\n` +
+    `    onCleanup(() => window.removeEventListener("mtm-home-target-changed", __mtmOnTarget));\n` +
+    `  }\n` +
+    `  const [mtmRemoteHomeDir] = createResource(\n` +
+    `    () => {\n` +
+    `      const target = mtmTargetPeer();\n` +
+    `      if (target && target.url) {\n` +
+    `        return { peerId: target.id || null, url: target.url, token: target.token || "", generation: homeChatFolders.generation() };\n` +
+    `      }\n` +
+    `      if (!server.isLocal() && server.current?.http?.url) {\n` +
+    `        return { peerId: null, url: server.current.http.url, token: server.current.http.password || "", generation: homeChatFolders.generation() };\n` +
+    `      }\n` +
+    `      return void 0;\n` +
+    `    },\n` +
+    `    async (source) => {\n` +
     `      try {\n` +
     `        const fn = typeof window !== "undefined" ? window.__multitoolModAllocRemoteHomeDir : void 0;\n` +
-    `        if (typeof fn === "function") return await fn(server.current);\n` +
+    `        if (typeof fn === "function") return await fn(source);\n` +
     `      } catch {\n` +
     `      }\n` +
     `      return void 0;\n` +
     `    }\n` +
     `  );\n` +
     `  const homePromptDirectory = createMemo(() => {\n` +
+    `    const target = mtmTargetPeer();\n` +
+    `    if (target && target.url) {\n` +
+    `      const cached = typeof window !== "undefined" ? window.__multitoolModGetCachedRemoteHomeDir?.(target) : void 0;\n` +
+    `      return cached || mtmRemoteHomeDir();\n` +
+    `    }\n` +
     `    if (server.isLocal() && platform.createHomeChatDirectory) {\n` +
     `      const current = homeChatDirectory();\n` +
     `      if (current?.generation === homeChatFolders.generation() && current.directory && !layout.homeChats.list().some((chat) => chat.directory === current.directory)) {\n` +
@@ -321,7 +428,12 @@ export function transformHomeRemoteDir(code) {
     `    return mtmRemoteHomeDir() || layout.projects.list()[0]?.worktree;\n` +
     `  });`;
 
-  const patched = code.replace(anchorRe, () => replacement);
+  const patched =
+    `import { parseVirtualDir as __mtmParseVirtualDir } from "/__mod__/shared/virtual-directory.js";\n` +
+    code.replace(anchorRe, () => replacement).replace(
+      "previous?.generation === generation) return previous;",
+      "previous?.generation === generation && !__mtmParseVirtualDir(previous.directory)) return previous;"
+    );
   return {
     applied: true,
     code: patched,
@@ -1018,8 +1130,35 @@ export function createNetworkSharingPlugin() {
         return run;
       }
 
-      // Observe MultiTool's local sidecar startup via IPC (zero app.asar modification)
-      ipc.observeHandle("await-initialization", (res) => {
+      // Local multi-host HTTP/SSE/WS multiplexer: keeps renderer bound to a single "sidecar" server
+      // so chat switching never remounts the app while all peers stream live sidebar activity.
+      const multiplexer = createMultihostMultiplexer({
+        rendererOrigin: RENDERER_ORIGIN,
+        getLocalSidecar: () => localSidecar,
+        getPeers: () => config.get().sharing.multishef.peers || [],
+        getSessionHosts: () => config.get().sharing.multishef.sessionHosts || {},
+        isMultishefEnabled: () => Boolean(config.get().sharing.multishef.enabled),
+        onPeerLiveStatus: (peerId, status) => {
+          const prev = peerHealth.get(peerId);
+          if (prev?.status === status) return;
+          peerHealth.set(peerId, {
+            ...(prev || {}),
+            ok: status === "online",
+            status,
+            checkedAt: Date.now()
+          });
+          void broadcastState();
+        }
+      });
+
+      // Capture real local sidecar and transparently route renderer through local loopback multiplexer
+      ipc.transformHandle("await-initialization", async (res, event) => {
+        const frame = event.senderFrame;
+        const frameUrl = frame?.url;
+        if (frame !== event.sender.mainFrame || typeof frameUrl !== "string" ||
+            (frameUrl !== RENDERER_ORIGIN && !frameUrl.startsWith(`${RENDERER_ORIGIN}/`))) {
+          return null;
+        }
         if (res && typeof res.url === "string" && res.url.startsWith("http")) {
           localSidecar = {
             url: res.url,
@@ -1027,15 +1166,37 @@ export function createNetworkSharingPlugin() {
             password: res.password || ""
           };
           console.log(`[MultiToolMod] Captured local sidecar target: ${localSidecar.url}`);
-          void broadcastState();
+          try {
+            const connection = await multiplexer.start();
+            multiplexer.syncPeers();
+            console.log(`[MultiToolMod] Multi-host multiplexer listening at: ${connection.url}`);
+            void broadcastState();
+            return {
+              ...res,
+              ...connection
+            };
+          } catch (err) {
+            console.warn("[MultiToolMod] Failed to start multi-host multiplexer, using direct sidecar:", err?.message || err);
+            void broadcastState();
+          }
         }
+        return res;
       });
 
       // Minimal in-memory protocol patches for MultiShef server switching & remote HomeChat dir
       protocol.addChunkPatch({
         id: "index-multishef-server-bridge",
         match: /^\/assets\/index-[^/]+\.js$/,
-        transform: transformIndexServerBridge
+        transform: (code) => {
+          const { peers, sessionHosts } = config.get().sharing.multishef;
+          const peerIds = new Set(peers.map((peer) => peer.id));
+          const peersByUrl = new Map(peers.map((peer) => [peer.url, peer.id]));
+          const bindings = Object.entries(sessionHosts).map(([sessionId, binding]) => [
+            sessionId,
+            peerIds.has(binding.peerId) ? binding.peerId : peersByUrl.get(binding.url) || binding.peerId
+          ]);
+          return transformIndexServerBridge(code, Object.fromEntries(bindings));
+        }
       });
 
       protocol.addChunkPatch({
@@ -1066,6 +1227,7 @@ export function createNetworkSharingPlugin() {
           clearInterval(peerPollTimer);
           peerPollTimer = null;
         }
+        void multiplexer.stop();
         void stopDirectServer();
       });
 
@@ -1129,6 +1291,7 @@ export function createNetworkSharingPlugin() {
         if (typeof patch?.defaultTargetId === "string") nextPatch.defaultTargetId = patch.defaultTargetId;
         const nextCfg = config.update({ sharing: { multishef: nextPatch } });
         ipc.broadcast("mod:config-changed", nextCfg);
+        multiplexer.syncPeers();
         if (nextPatch.enabled === true && nextCfg.sharing.multishef.peers.length > 0) {
           void probeAllPeers({ timeoutMs: PEER_BACKGROUND_PROBE_TIMEOUT_MS, forceBroadcast: true });
         }
@@ -1189,6 +1352,7 @@ export function createNetworkSharingPlugin() {
           }
         });
         ipc.broadcast("mod:config-changed", nextCfg);
+        multiplexer.syncPeers();
         const state = await broadcastState();
         return { peer: newPeer, probe, state };
       });
@@ -1234,6 +1398,7 @@ export function createNetworkSharingPlugin() {
           }
         });
         ipc.broadcast("mod:config-changed", nextCfg);
+        multiplexer.syncPeers();
 
         const probe = await probePeerDirect({ url: updated.url, token: updated.token });
         peerHealth.set(peerId, probe);
@@ -1247,6 +1412,7 @@ export function createNetworkSharingPlugin() {
         peerHealth.delete(peerId);
         const nextCfg = config.update({ sharing: { multishef: { peers: nextPeers } } });
         ipc.broadcast("mod:config-changed", nextCfg);
+        multiplexer.syncPeers();
         return broadcastState();
       });
 
@@ -1268,6 +1434,17 @@ export function createNetworkSharingPlugin() {
           "Content-Type": "application/json"
         };
 
+        const effectivePeerId = matched?.id || peerId || null;
+        const wrapDir = (rawDir) => {
+          const clean = rawDir.trim();
+          return {
+            ok: true,
+            directory: effectivePeerId ? makeVirtualDir(effectivePeerId, clean) : clean,
+            remoteDirectory: clean,
+            peerId: effectivePeerId
+          };
+        };
+
         // 1) Try our direct HomeChat allocator endpoint on the remote MultiTool
         try {
           const res = await fetch(`${targetUrl}/api/v1/multitool/home-chat-dir`, {
@@ -1279,7 +1456,7 @@ export function createNetworkSharingPlugin() {
           if (res.ok) {
             const data = await res.json().catch(() => ({}));
             if (typeof data?.directory === "string" && data.directory.trim()) {
-              return { ok: true, directory: data.directory.trim() };
+              return wrapDir(data.directory);
             }
           }
         } catch {
@@ -1296,7 +1473,7 @@ export function createNetworkSharingPlugin() {
             const data = await res.json().catch(() => ({}));
             const dir = data?.directory || data?.worktree || data?.home;
             if (typeof dir === "string" && dir.trim()) {
-              return { ok: true, directory: dir.trim() };
+              return wrapDir(dir);
             }
           }
         } catch {
