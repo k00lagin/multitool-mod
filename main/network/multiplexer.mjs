@@ -1,10 +1,7 @@
-import fs from "node:fs";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
-import net from "node:net";
-import tls from "node:tls";
-
-export const VIRTUAL_DIR_PREFIX = "mtm-peer://";
+import { makeVirtualDir, parseVirtualDir, VIRTUAL_DIR_PREFIX } from "../../renderer/shared/virtual-directory.js";
 
 const SSE_HEARTBEAT_INTERVAL_MS = 8_000;
 const PEER_SSE_INACTIVITY_TIMEOUT_MS = 35_000;
@@ -13,36 +10,9 @@ const LOCAL_TASKS_TIMEOUT_MS = 3_500;
 const MAX_JSON_REWRITE_BYTES = 8 * 1024 * 1024;
 const MAX_TRACKED_IDS = 4000;
 
-export function makeVirtualDir(peerId, realDir) {
-  if (typeof peerId !== "string" || !peerId.trim()) return realDir;
-  if (typeof realDir !== "string" || !realDir.trim()) return realDir;
-  if (realDir.startsWith(VIRTUAL_DIR_PREFIX)) return realDir;
-  return `${VIRTUAL_DIR_PREFIX}${peerId.trim()}/${realDir}`;
-}
-
-export function parseVirtualDir(dir) {
-  if (typeof dir !== "string" || !dir.startsWith(VIRTUAL_DIR_PREFIX)) return null;
-  const rest = dir.slice(VIRTUAL_DIR_PREFIX.length);
-  const slashIdx = rest.indexOf("/");
-  if (slashIdx <= 0) return null;
-  const peerId = rest.slice(0, slashIdx);
-  const realDir = rest.slice(slashIdx + 1);
-  if (!peerId || !realDir) return null;
-  return { peerId, realDir };
-}
-
 function normalizeUrl(url) {
   if (typeof url !== "string") return "";
   return url.trim().replace(/\/+$/, "");
-}
-
-function normalizeDirKey(dir) {
-  if (typeof dir !== "string") return "";
-  const trimmed = dir.trim().replace(/[/\\]+$/, "");
-  if (/^[A-Za-z]:/.test(trimmed) || trimmed.startsWith("\\\\")) {
-    return trimmed.replace(/\//g, "\\").toLowerCase();
-  }
-  return trimmed;
 }
 
 function decodeDirectoryHeader(raw) {
@@ -58,9 +28,7 @@ function decodeDirectoryHeader(raw) {
 }
 
 function encodeDirectoryHeader(dir) {
-  if (typeof dir !== "string") return "";
-  const isNonAscii = /[^\x00-\x7F]/.test(dir);
-  return isNonAscii ? encodeURIComponent(dir) : dir;
+  return encodeURIComponent(dir);
 }
 
 function setBounded(map, key, value) {
@@ -183,10 +151,9 @@ function createSseLineParser(onData) {
   };
 }
 
-function setCorsHeaders(req, res) {
-  const origin = req.headers.origin;
-  res.setHeader("Access-Control-Allow-Origin", origin || "*");
-  res.setHeader("Access-Control-Allow-Credentials", "true");
+function setCorsHeaders(res, origin) {
+  res.setHeader("Access-Control-Allow-Origin", origin);
+  res.setHeader("Vary", "Origin");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD");
   res.setHeader(
     "Access-Control-Allow-Headers",
@@ -194,8 +161,7 @@ function setCorsHeaders(req, res) {
   );
 }
 
-function sendJson(req, res, statusCode, payload) {
-  setCorsHeaders(req, res);
+function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
@@ -206,15 +172,20 @@ function sendJson(req, res, statusCode, payload) {
 }
 
 export function createMultihostMultiplexer({
+  rendererOrigin,
   getLocalSidecar,
   getPeers,
   getSessionHosts,
   isMultishefEnabled,
   onPeerLiveStatus
 }) {
+  const username = "opencode";
+  const password = randomBytes(32).toString("hex");
+  const authToken = Buffer.from(buildBasicAuth(username, password).slice("Basic ".length));
   let server = null;
-  let boundPort = null;
+  let listening = null;
   let stopped = false;
+  const upgradedSockets = new Set();
 
   // Connected renderer SSE clients: Set<{ res, lastWriteAt }>
   const sseClients = new Set();
@@ -222,7 +193,6 @@ export function createMultihostMultiplexer({
 
   // Local sidecar persistent SSE client state
   let localSse = {
-    connected: false,
     req: null,
     res: null,
     timer: null,
@@ -256,35 +226,6 @@ export function createMultihostMultiplexer({
       if (byUrl) return byUrl;
     }
     return null;
-  }
-
-  function mapPeerDirectoryForClient(peerId, realDir, sessionId) {
-    if (!realDir || typeof realDir !== "string") return realDir;
-    if (realDir.startsWith(VIRTUAL_DIR_PREFIX)) return realDir;
-
-    const hosts = getSessionHosts?.() || {};
-    if (sessionId && hosts[sessionId]) {
-      const entry = hosts[sessionId];
-      if (entry?.directory && !entry.directory.startsWith(VIRTUAL_DIR_PREFIX)) {
-        return entry.directory;
-      }
-      if (entry?.directory && entry.directory.startsWith(VIRTUAL_DIR_PREFIX)) {
-        return entry.directory;
-      }
-    }
-
-    // Also check if any legacy non-virtual sessionHosts entry on this peer owns this exact directory
-    const targetKey = normalizeDirKey(realDir);
-    if (targetKey) {
-      for (const entry of Object.values(hosts)) {
-        if (!entry || !entry.directory || entry.directory.startsWith(VIRTUAL_DIR_PREFIX)) continue;
-        if (entry.peerId === peerId && normalizeDirKey(entry.directory) === targetKey) {
-          return entry.directory;
-        }
-      }
-    }
-
-    return makeVirtualDir(peerId, realDir);
   }
 
   function writeSseToClient(client, frameText) {
@@ -355,7 +296,6 @@ export function createMultihostMultiplexer({
       }
       localSse.res = null;
     }
-    localSse.connected = false;
   }
 
   function scheduleLocalSseReconnect() {
@@ -410,13 +350,11 @@ export function createMultihostMultiplexer({
         if ((res.statusCode || 500) >= 400) {
           res.resume();
           localSse.req = null;
-          localSse.connected = false;
           scheduleLocalSseReconnect();
           return;
         }
 
         localSse.res = res;
-        localSse.connected = true;
         localSse.backoffMs = 400;
 
         const parser = createSseLineParser((rawData) => {
@@ -430,7 +368,6 @@ export function createMultihostMultiplexer({
           if (localSse.req === req) {
             localSse.req = null;
             localSse.res = null;
-            localSse.connected = false;
             scheduleLocalSseReconnect();
           }
         });
@@ -438,7 +375,6 @@ export function createMultihostMultiplexer({
           if (localSse.req === req) {
             localSse.req = null;
             localSse.res = null;
-            localSse.connected = false;
             scheduleLocalSseReconnect();
           }
         });
@@ -450,7 +386,6 @@ export function createMultihostMultiplexer({
       if (localSse.req === req) {
         localSse.req = null;
         localSse.res = null;
-        localSse.connected = false;
         scheduleLocalSseReconnect();
       }
     });
@@ -482,7 +417,7 @@ export function createMultihostMultiplexer({
           setBounded(runtimeSessionPeer, task.sessionID, peer.id);
           return {
             ...task,
-            directory: mapPeerDirectoryForClient(peer.id, task.directory, task.sessionID)
+            directory: makeVirtualDir(peer.id, task.directory)
           };
         });
     } catch {
@@ -513,7 +448,7 @@ export function createMultihostMultiplexer({
         setBounded(runtimeSessionPeer, props.sessionID, peer.id);
         const mappedTask = {
           ...props,
-          directory: mapPeerDirectoryForClient(peer.id, props.directory, props.sessionID)
+          directory: makeVirtualDir(peer.id, props.directory)
         };
         broadcastSseEvent({
           directory: "global",
@@ -527,18 +462,14 @@ export function createMultihostMultiplexer({
     }
 
     // Per-directory event: track remote IDs so follow-up HTTP/WS calls route back to this peer
-    let eventSessionId = null;
     if (props && typeof props === "object") {
       if (typeof props.sessionID === "string" && props.sessionID) {
-        eventSessionId = props.sessionID;
         setBounded(runtimeSessionPeer, props.sessionID, peer.id);
       }
       if (props.info && typeof props.info === "object") {
         if ((type === "session.created" || type === "session.updated" || type === "session.deleted") && typeof props.info.id === "string") {
-          eventSessionId = props.info.id;
           setBounded(runtimeSessionPeer, props.info.id, peer.id);
         } else if (typeof props.info.sessionID === "string") {
-          eventSessionId = props.info.sessionID;
           setBounded(runtimeSessionPeer, props.info.sessionID, peer.id);
         }
         if ((type === "pty.created" || type === "pty.updated") && typeof props.info.id === "string") {
@@ -546,7 +477,6 @@ export function createMultihostMultiplexer({
         }
       }
       if (props.part && typeof props.part === "object" && typeof props.part.sessionID === "string") {
-        eventSessionId = props.part.sessionID;
         setBounded(runtimeSessionPeer, props.part.sessionID, peer.id);
       }
       if (type === "permission.asked" && typeof props.id === "string") {
@@ -557,7 +487,7 @@ export function createMultihostMultiplexer({
       }
     }
 
-    const mappedDir = mapPeerDirectoryForClient(peer.id, directory, eventSessionId);
+    const mappedDir = makeVirtualDir(peer.id, directory);
 
     let mappedPayload = payload;
     if (
@@ -572,7 +502,7 @@ export function createMultihostMultiplexer({
           ...props,
           info: {
             ...props.info,
-            directory: mapPeerDirectoryForClient(peer.id, props.info.directory, props.info.id)
+            directory: makeVirtualDir(peer.id, props.info.directory)
           }
         }
       };
@@ -692,6 +622,7 @@ export function createMultihostMultiplexer({
           res.destroy();
           return;
         }
+        req.setTimeout(0);
         const status = res.statusCode || 500;
         if (status === 401 || status === 403) {
           res.resume();
@@ -756,7 +687,7 @@ export function createMultihostMultiplexer({
   }
 
   function syncPeers() {
-    if (stopped) return;
+    if (stopped || !server) return;
     connectLocalSse();
 
     const enabled = Boolean(isMultishefEnabled?.());
@@ -797,110 +728,101 @@ export function createMultihostMultiplexer({
     }
   }
 
-  function resolveRequestTarget(req, parsedUrl) {
-    const queryDir = parsedUrl.searchParams.get("directory") || "";
-    const headerDir = decodeDirectoryHeader(
-      typeof req.headers["x-opencode-directory"] === "string" ? req.headers["x-opencode-directory"] : ""
-    );
-    const rawDir = queryDir || headerDir;
-    const enabled = Boolean(isMultishefEnabled?.());
-
-    // 1. Scoped virtual peer directory (`mtm-peer://<peerId>/<realDir>`)
-    const virt = parseVirtualDir(rawDir);
-    if (virt) {
-      if (!enabled) {
-        return { kind: "peer-unavailable", peerId: virt.peerId, reason: "MultiShef disabled" };
-      }
-      const peer = findPeerByIdOrUrl(virt.peerId, null);
-      if (!peer) {
-        return { kind: "peer-unavailable", peerId: virt.peerId, reason: "Remote peer not found" };
-      }
-      return {
-        kind: "peer",
-        peer,
-        virtualDir: rawDir,
-        realDir: virt.realDir,
-        rewriteMode: "virtual"
-      };
+  function parseRequestUrl(req) {
+    try {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      decodeURI(url.pathname);
+      return url;
+    } catch {
+      return null;
     }
-
-    if (enabled) {
-      const pathname = parsedUrl.pathname;
-
-      // 2. Session ID in URL path (`/session/<id>` or `/experimental/session/<id>`)
-      const sesMatch = pathname.match(/^\/(?:experimental\/)?session\/([^/]+)(?:\/|$)/);
-      if (sesMatch && sesMatch[1] !== "status") {
-        const sessionId = decodeURIComponent(sesMatch[1]);
-        const hosts = getSessionHosts?.() || {};
-        const binding = hosts[sessionId];
-        if (binding) {
-          const peer = findPeerByIdOrUrl(binding.peerId, binding.url);
-          if (peer) {
-            return { kind: "peer", peer, virtualDir: null, realDir: null, rewriteMode: "legacy" };
-          }
-          return { kind: "peer-unavailable", peerId: binding.peerId, reason: "Bound peer removed" };
-        }
-        const trackedPeerId = runtimeSessionPeer.get(sessionId);
-        if (trackedPeerId) {
-          const peer = findPeerByIdOrUrl(trackedPeerId, null);
-          if (peer) {
-            return { kind: "peer", peer, virtualDir: null, realDir: null, rewriteMode: "legacy" };
-          }
-        }
-      }
-
-      // 3. Tracked remote resource IDs (permission / question / pty)
-      const permMatch = pathname.match(/^\/permission\/([^/]+)(?:\/|$)/);
-      if (permMatch) {
-        const peerId = runtimePermissionPeer.get(decodeURIComponent(permMatch[1]));
-        const peer = peerId ? findPeerByIdOrUrl(peerId, null) : null;
-        if (peer) return { kind: "peer", peer, virtualDir: null, realDir: null, rewriteMode: "legacy" };
-      }
-      const qMatch = pathname.match(/^\/question\/([^/]+)(?:\/|$)/);
-      if (qMatch) {
-        const peerId = runtimeQuestionPeer.get(decodeURIComponent(qMatch[1]));
-        const peer = peerId ? findPeerByIdOrUrl(peerId, null) : null;
-        if (peer) return { kind: "peer", peer, virtualDir: null, realDir: null, rewriteMode: "legacy" };
-      }
-      const ptyMatch = pathname.match(/^\/pty\/([^/]+)(?:\/|$)/);
-      if (ptyMatch) {
-        const peerId = runtimePtyPeer.get(decodeURIComponent(ptyMatch[1]));
-        const peer = peerId ? findPeerByIdOrUrl(peerId, null) : null;
-        if (peer) return { kind: "peer", peer, virtualDir: null, realDir: null, rewriteMode: "legacy" };
-      }
-
-      // 4. Legacy raw remote directory (only when that directory does NOT exist locally)
-      if (rawDir) {
-        const rawKey = normalizeDirKey(rawDir);
-        const hosts = getSessionHosts?.() || {};
-        for (const entry of Object.values(hosts)) {
-          if (!entry || !entry.directory || entry.directory.startsWith(VIRTUAL_DIR_PREFIX)) continue;
-          if (normalizeDirKey(entry.directory) === rawKey) {
-            let existsLocally = false;
-            try {
-              existsLocally = fs.existsSync(rawDir);
-            } catch {
-              existsLocally = false;
-            }
-            if (!existsLocally) {
-              const peer = findPeerByIdOrUrl(entry.peerId, entry.url);
-              if (peer) {
-                return { kind: "peer", peer, virtualDir: null, realDir: rawDir, rewriteMode: "legacy" };
-              }
-            }
-            break;
-          }
-        }
-      }
-    }
-
-    return { kind: "local" };
   }
 
-  async function handleMergedGlobalTasks(req, res) {
+  function isAllowedOrigin(req) {
+    return !req.headers.origin || req.headers.origin === rendererOrigin;
+  }
+
+  function isAuthorized(req, url, upgrade = false) {
+    const header = req.headers.authorization;
+    const basicToken = typeof header === "string" && header.match(/^Basic ([^ ]+)$/i)?.[1];
+    // The stock terminal supplies Basic credentials as auth_token for browser WebSockets.
+    const terminalToken = upgrade && /^\/pty\/[^/]+\/connect$/.test(url.pathname)
+      ? url.searchParams.get("auth_token")
+      : null;
+    const token = basicToken || terminalToken;
+    if (typeof token !== "string") return false;
+    const candidate = Buffer.from(token);
+    return candidate.length === authToken.length && timingSafeEqual(candidate, authToken);
+  }
+
+  function resolveRequestTarget(req, url) {
+    const rawDir = url.searchParams.get("directory") || decodeDirectoryHeader(req.headers["x-opencode-directory"]);
+    const enabled = Boolean(isMultishefEnabled?.());
+    if (rawDir.startsWith(VIRTUAL_DIR_PREFIX)) {
+      const virtual = parseVirtualDir(rawDir);
+      if (!enabled || !virtual) return null;
+      const peer = findPeerByIdOrUrl(virtual.peerId, null);
+      return peer ? { peer, realDir: virtual.realDir } : null;
+    }
+    if (!enabled) return {};
+
+    const resource = url.pathname.match(/^\/(?:experimental\/)?(session|permission|question|pty)\/([^/]+)(?:\/|$)/);
+    if (!resource) return {};
+    const [, kind, encodedId] = resource;
+    const id = decodeURIComponent(encodedId);
+    if (kind === "session" && id === "status") return {};
+    const sessionHosts = kind === "session" ? getSessionHosts?.() : null;
+    const binding = sessionHosts && Object.hasOwn(sessionHosts, id) ? sessionHosts[id] : null;
+    if (binding) {
+      const peer = findPeerByIdOrUrl(binding.peerId, binding.url);
+      const realDir = parseVirtualDir(binding.directory)?.realDir || binding.directory || rawDir;
+      return peer ? { peer, realDir } : null;
+    }
+    const tracked = { session: runtimeSessionPeer, permission: runtimePermissionPeer, question: runtimeQuestionPeer, pty: runtimePtyPeer };
+    const peerId = tracked[kind].get(id);
+    if (!peerId) return {};
+    const peer = findPeerByIdOrUrl(peerId, null);
+    return peer ? { peer, realDir: rawDir } : null;
+  }
+
+  function prepareUpstream(req, url) {
+    const target = resolveRequestTarget(req, url);
+    if (!target) return null;
+    const { peer, realDir } = target;
+    const connection = peer || getLocalSidecar?.();
+    if (!connection?.url) return null;
+
+    let base;
+    try {
+      base = new URL(connection.url);
+    } catch {
+      return null;
+    }
+    const path = new URL(url);
+    if (path.searchParams.has("auth_token")) path.searchParams.delete("auth_token");
+    const headers = { ...req.headers };
+    headers.host = base.host;
+    delete headers.origin;
+    delete headers.referer;
+    delete headers.authorization;
+    delete headers["x-multitool-direct"];
+    const auth = peer ? buildBasicAuth("opencode", peer.token) : buildBasicAuth(connection.username, connection.password);
+    if (auth) headers.authorization = auth;
+    if (peer) headers["x-multitool-direct"] = "1";
+    if (realDir) {
+      const hasDirectoryQuery = path.searchParams.has("directory");
+      if (hasDirectoryQuery) path.searchParams.set("directory", realDir);
+      if (!hasDirectoryQuery || headers["x-opencode-directory"] !== undefined) {
+        headers["x-opencode-directory"] = encodeDirectoryHeader(realDir);
+      }
+    }
+    return { base, path: path.pathname + path.search, headers, peer };
+  }
+
+  async function handleMergedGlobalTasks(res) {
     const sidecar = getLocalSidecar?.();
     if (!sidecar?.url) {
-      return sendJson(req, res, 503, { error: "sidecar_starting" });
+      return sendJson(res, 503, { error: "sidecar_starting" });
     }
 
     const localPromise = (async () => {
@@ -925,7 +847,7 @@ export function createMultihostMultiplexer({
     if (isMultishefEnabled?.()) {
       for (const peer of getPeerList()) {
         const st = peerStreams.get(peer.id);
-        // Only query peers that are currently connected (or unknown/online) so offline peers don't add latency
+        // Only query connected peers so offline peers don't add latency.
         if (st && st.connected) {
           peerPromises.push(fetchPeerTasks(peer, PEER_TASKS_TIMEOUT_MS));
         }
@@ -949,11 +871,10 @@ export function createMultihostMultiplexer({
       }
     }
 
-    return sendJson(req, res, 200, Array.from(bySession.values()));
+    return sendJson(res, 200, Array.from(bySession.values()));
   }
 
   function handleSseSubscription(req, res) {
-    setCorsHeaders(req, res);
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
@@ -978,296 +899,158 @@ export function createMultihostMultiplexer({
     res.on("error", cleanup);
   }
 
-  function proxyHttpRequest(req, res, parsedUrl, target) {
-    if (target.kind === "peer-unavailable") {
-      return sendJson(req, res, 503, {
-        error: "peer_unavailable",
-        message: target.reason || "Remote peer is unavailable"
+  function proxyHttpRequest(req, res, url, target) {
+    const { base, path, headers, peer } = target;
+    const rewrite = Boolean(peer && req.method !== "HEAD" && shouldRewriteJsonResponse(url.pathname));
+    if (rewrite) headers["accept-encoding"] = "identity";
+
+    const transport = base.protocol === "https:" ? https : http;
+    const proxyReq = transport.request(base, { path, method: req.method, headers }, (proxyRes) => {
+      const responseHeaders = { ...proxyRes.headers };
+      for (const key of Object.keys(responseHeaders)) {
+        if (key.startsWith("access-control-")) delete responseHeaders[key];
+      }
+      if (res.hasHeader("vary")) {
+        responseHeaders.vary = [responseHeaders.vary, res.getHeader("vary")].filter(Boolean).join(", ");
+      }
+      const contentType = String(responseHeaders["content-type"] || "").toLowerCase();
+      proxyRes.on("error", (error) => {
+        if (res.writableEnded) return;
+        if (res.headersSent) res.destroy(error);
+        else sendJson(res, 502, { error: "upstream_read_error" });
       });
-    }
 
-    let baseUrlStr;
-    let authHeader = null;
-    let extraHeaders = {};
-
-    if (target.kind === "peer") {
-      baseUrlStr = normalizeUrl(target.peer.url);
-      authHeader = buildBasicAuth("opencode", target.peer.token);
-      extraHeaders["x-multitool-direct"] = "1";
-    } else {
-      const sidecar = getLocalSidecar?.();
-      if (!sidecar?.url) {
-        return sendJson(req, res, 503, { error: "sidecar_starting", message: "MultiTool sidecar is starting" });
-      }
-      baseUrlStr = sidecar.url;
-      authHeader = buildBasicAuth(sidecar.username, sidecar.password);
-    }
-
-    let upstreamBase;
-    try {
-      upstreamBase = new URL(baseUrlStr);
-    } catch {
-      return sendJson(req, res, 502, { error: "invalid_upstream_url" });
-    }
-
-    const forwardUrl = new URL(parsedUrl.toString());
-    if (target.kind === "peer" && target.rewriteMode === "virtual" && target.realDir) {
-      if (forwardUrl.searchParams.has("directory")) {
-        forwardUrl.searchParams.set("directory", target.realDir);
-      }
-    }
-    const forwardPath = forwardUrl.pathname + forwardUrl.search;
-
-    const outHeaders = { ...req.headers, ...extraHeaders };
-    delete outHeaders.host;
-    delete outHeaders.origin;
-    delete outHeaders.referer;
-
-    if (authHeader) {
-      outHeaders.authorization = authHeader;
-    } else {
-      delete outHeaders.authorization;
-    }
-
-    if (target.kind === "peer" && target.rewriteMode === "virtual" && target.realDir) {
-      if (outHeaders["x-opencode-directory"] !== undefined) {
-        outHeaders["x-opencode-directory"] = encodeDirectoryHeader(target.realDir);
-      }
-    }
-
-    const needJsonRewrite =
-      target.kind === "peer" &&
-      target.rewriteMode === "virtual" &&
-      shouldRewriteJsonResponse(parsedUrl.pathname);
-
-    if (needJsonRewrite) {
-      outHeaders["accept-encoding"] = "identity";
-    }
-
-    const mod = upstreamBase.protocol === "https:" ? https : http;
-    const proxyReq = mod.request(
-      {
-        hostname: upstreamBase.hostname,
-        port: Number(upstreamBase.port) || (upstreamBase.protocol === "https:" ? 443 : 80),
-        method: req.method,
-        path: forwardPath,
-        headers: outHeaders
-      },
-      (proxyRes) => {
-        const respHeaders = { ...proxyRes.headers };
-        const origin = req.headers.origin;
-        respHeaders["access-control-allow-origin"] = origin || "*";
-        respHeaders["access-control-allow-credentials"] = "true";
-
-        const contentType = String(respHeaders["content-type"] || "").toLowerCase();
-        if (needJsonRewrite && contentType.includes("application/json")) {
-          const chunks = [];
-          let total = 0;
-          let overflow = false;
-
-          proxyRes.on("data", (chunk) => {
-            total += chunk.length;
-            if (total <= MAX_JSON_REWRITE_BYTES) {
-              chunks.push(chunk);
-            } else {
-              overflow = true;
-            }
-          });
-          proxyRes.on("end", () => {
-            if (overflow) {
-              res.writeHead(proxyRes.statusCode || 502, respHeaders);
-              res.end(Buffer.concat(chunks));
-              return;
-            }
-            const rawText = Buffer.concat(chunks).toString("utf8");
-            try {
-              const parsed = JSON.parse(rawText);
-              const ids = [];
-              extractSessionIdsFromPayload(parsed, ids);
-              for (const sid of ids) {
-                setBounded(runtimeSessionPeer, sid, target.peer.id);
-              }
-              const includeWorktree =
-                parsedUrl.pathname === "/path" ||
-                parsedUrl.pathname === "/project" ||
-                parsedUrl.pathname === "/project/current";
-              const rewritten = rewriteDirectoryFieldsDeep(parsed, target.peer.id, includeWorktree);
-              const outBuf = Buffer.from(JSON.stringify(rewritten), "utf8");
-              delete respHeaders["content-encoding"];
-              delete respHeaders["transfer-encoding"];
-              respHeaders["content-length"] = String(outBuf.length);
-              res.writeHead(proxyRes.statusCode || 200, respHeaders);
-              res.end(outBuf);
-            } catch {
-              res.writeHead(proxyRes.statusCode || 200, respHeaders);
-              res.end(rawText);
-            }
-          });
-          proxyRes.on("error", () => {
-            if (!res.headersSent) {
-              sendJson(req, res, 502, { error: "upstream_read_error" });
-            } else {
-              try {
-                res.end();
-              } catch {
-              }
-            }
-          });
-          return;
-        }
-
-        if (contentType.includes("text/event-stream")) {
-          respHeaders["cache-control"] = "no-cache, no-transform";
-          respHeaders["x-accel-buffering"] = "no";
-        }
-
-        res.writeHead(proxyRes.statusCode || 502, respHeaders);
-        if (typeof res.flushHeaders === "function") res.flushHeaders();
-        proxyRes.pipe(res);
-      }
-    );
-
-    proxyReq.on("error", (err) => {
-      if (!res.headersSent) {
-        sendJson(req, res, 502, {
-          error: target.kind === "peer" ? "peer_proxy_error" : "sidecar_proxy_error",
-          message: err?.message || String(err)
+      if (rewrite && contentType.includes("application/json")) {
+        const chunks = [];
+        let total = 0;
+        proxyRes.on("data", (chunk) => {
+          total += chunk.length;
+          if (total > MAX_JSON_REWRITE_BYTES) {
+            sendJson(res, 502, { error: "upstream_json_too_large" });
+            proxyRes.destroy();
+            return;
+          }
+          chunks.push(chunk);
         });
-      } else {
-        try {
-          res.end();
-        } catch {
-        }
+        proxyRes.on("end", () => {
+          if (res.writableEnded) return;
+          let body = Buffer.concat(chunks);
+          try {
+            const parsed = JSON.parse(body.toString("utf8"));
+            const ids = [];
+            extractSessionIdsFromPayload(parsed, ids);
+            for (const id of ids) setBounded(runtimeSessionPeer, id, peer.id);
+            const includeWorktree = ["/path", "/project", "/project/current"].includes(url.pathname);
+            body = Buffer.from(JSON.stringify(rewriteDirectoryFieldsDeep(parsed, peer.id, includeWorktree)));
+            delete responseHeaders["content-encoding"];
+            delete responseHeaders["transfer-encoding"];
+            delete responseHeaders.etag;
+            responseHeaders["content-length"] = String(body.length);
+          } catch {
+            // Preserve the original bytes and headers when the upstream body isn't valid JSON.
+          }
+          res.writeHead(proxyRes.statusCode || 502, responseHeaders);
+          res.end(body);
+        });
+        return;
       }
+
+      if (contentType.includes("text/event-stream")) {
+        responseHeaders["cache-control"] = "no-cache, no-transform";
+        responseHeaders["x-accel-buffering"] = "no";
+      }
+      res.writeHead(proxyRes.statusCode || 502, responseHeaders);
+      res.flushHeaders();
+      proxyRes.pipe(res);
     });
 
+    proxyReq.on("error", (error) => {
+      if (res.writableEnded || res.destroyed) return;
+      if (res.headersSent) res.destroy(error);
+      else sendJson(res, 502, { error: peer ? "peer_proxy_error" : "sidecar_proxy_error", message: error.message });
+    });
     res.on("close", () => {
-      if (!res.writableEnded && !proxyReq.destroyed) proxyReq.destroy();
+      if (!res.writableEnded) proxyReq.destroy();
     });
-
     req.pipe(proxyReq);
   }
 
-  function handleUpgrade(req, socket, head) {
-    let parsedUrl;
-    try {
-      parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
-    } catch {
-      socket.destroy();
-      return;
-    }
-
-    const target = resolveRequestTarget(req, parsedUrl);
-    if (target.kind === "peer-unavailable") {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
-      socket.destroy();
-      return;
-    }
-
-    let baseUrlStr;
-    let authHeader = null;
-    if (target.kind === "peer") {
-      baseUrlStr = normalizeUrl(target.peer.url);
-      authHeader = buildBasicAuth("opencode", target.peer.token);
-    } else {
-      const sidecar = getLocalSidecar?.();
-      if (!sidecar?.url) {
-        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
-        socket.destroy();
-        return;
-      }
-      baseUrlStr = sidecar.url;
-      authHeader = buildBasicAuth(sidecar.username, sidecar.password);
-    }
-
-    let upstreamBase;
-    try {
-      upstreamBase = new URL(baseUrlStr);
-    } catch {
-      socket.destroy();
-      return;
-    }
-
-    const forwardUrl = new URL(parsedUrl.toString());
-    if (target.kind === "peer" && target.rewriteMode === "virtual" && target.realDir) {
-      if (forwardUrl.searchParams.has("directory")) {
-        forwardUrl.searchParams.set("directory", target.realDir);
-      }
-    }
-    const forwardPath = forwardUrl.pathname + forwardUrl.search;
-
-    const isTls = upstreamBase.protocol === "https:";
-    const port = Number(upstreamBase.port) || (isTls ? 443 : 80);
-
-    const onConnect = () => {
-      const lines = [`${req.method || "GET"} ${forwardPath} HTTP/${req.httpVersion || "1.1"}`];
-      for (let i = 0; i < req.rawHeaders.length; i += 2) {
-        const k = req.rawHeaders[i];
-        const v = req.rawHeaders[i + 1];
-        const low = k.toLowerCase();
-        if (low === "host" || low === "authorization" || low === "origin") continue;
-        if (low === "x-opencode-directory" && target.kind === "peer" && target.rewriteMode === "virtual" && target.realDir) {
-          lines.push(`${k}: ${encodeDirectoryHeader(target.realDir)}`);
-          continue;
-        }
-        lines.push(`${k}: ${v}`);
-      }
-      lines.push(`Host: ${upstreamBase.host}`);
-      if (authHeader) lines.push(`Authorization: ${authHeader}`);
-      if (target.kind === "peer") lines.push("X-MultiTool-Direct: 1");
-      lines.push("", "");
-      upstream.write(lines.join("\r\n"));
-      if (head && head.length > 0) upstream.write(head);
-      upstream.pipe(socket);
-      socket.pipe(upstream);
-    };
-
-    const upstream = isTls
-      ? tls.connect({ host: upstreamBase.hostname, port, servername: upstreamBase.hostname }, onConnect)
-      : net.connect(port, upstreamBase.hostname, onConnect);
-
-    upstream.on("error", () => socket.destroy());
-    socket.on("error", () => upstream.destroy());
+  function rejectUpgrade(socket, status, reason) {
+    socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   }
 
-  async function start() {
-    if (server && boundPort) {
-      syncPeers();
-      return `http://127.0.0.1:${boundPort}`;
-    }
-    stopped = false;
+  function handleUpgrade(req, socket, head) {
+    socket.on("error", () => socket.destroy());
+    const url = parseRequestUrl(req);
+    if (!url) return rejectUpgrade(socket, 400, "Bad Request");
+    if (!isAllowedOrigin(req)) return rejectUpgrade(socket, 403, "Forbidden");
+    if (!isAuthorized(req, url, true)) return rejectUpgrade(socket, 401, "Unauthorized");
+    const target = prepareUpstream(req, url);
+    if (!target) return rejectUpgrade(socket, 503, "Service Unavailable");
 
+    const { base, path, headers } = target;
+    const transport = base.protocol === "https:" ? https : http;
+    const proxyReq = transport.request(base, { path, method: req.method, headers });
+    upgradedSockets.add(socket);
+    socket.once("close", () => {
+      upgradedSockets.delete(socket);
+      proxyReq.destroy();
+    });
+    proxyReq.on("error", () => {
+      if (!socket.destroyed) rejectUpgrade(socket, 502, "Bad Gateway");
+    });
+    proxyReq.on("response", (res) => {
+      res.resume();
+      rejectUpgrade(socket, res.statusCode || 502, res.statusMessage || "Bad Gateway");
+    });
+    proxyReq.on("upgrade", (res, upstream, upstreamHead) => {
+      if (socket.destroyed) {
+        upstream.destroy();
+        return;
+      }
+      const lines = [`HTTP/${res.httpVersion} ${res.statusCode} ${res.statusMessage}`];
+      for (let i = 0; i < res.rawHeaders.length; i += 2) {
+        lines.push(`${res.rawHeaders[i]}: ${res.rawHeaders[i + 1]}`);
+      }
+      lines.push("", "");
+      socket.write(lines.join("\r\n"));
+      if (upstreamHead.length) socket.write(upstreamHead);
+      if (head.length) upstream.write(head);
+      socket.once("close", () => upstream.destroy());
+      upstream.once("close", () => socket.destroy());
+      upstream.on("error", () => socket.destroy());
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    });
+    proxyReq.end();
+  }
+
+  async function listen() {
     const srv = http.createServer((req, res) => {
-      setCorsHeaders(req, res);
-      if ((req.method || "").toUpperCase() === "OPTIONS") {
-        res.writeHead(204);
-        res.end();
+      if (!isAllowedOrigin(req)) return sendJson(res, 403, { error: "forbidden_origin" });
+      if (req.headers.origin) setCorsHeaders(res, rendererOrigin);
+      if (req.method === "OPTIONS") {
+        res.writeHead(204).end();
         return;
       }
 
-      let parsedUrl;
-      try {
-        parsedUrl = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
-      } catch {
-        return sendJson(req, res, 400, { error: "bad_request" });
-      }
-
-      const method = (req.method || "GET").toUpperCase();
-      if (method === "GET" && parsedUrl.pathname === "/global/event") {
+      const url = parseRequestUrl(req);
+      if (!url) return sendJson(res, 400, { error: "bad_request" });
+      if (!isAuthorized(req, url)) return sendJson(res, 401, { error: "unauthorized" });
+      if (req.method === "GET" && url.pathname === "/global/event") {
         handleSseSubscription(req, res);
         return;
       }
-      if (method === "GET" && parsedUrl.pathname === "/global/tasks") {
-        void handleMergedGlobalTasks(req, res);
+      if (req.method === "GET" && url.pathname === "/global/tasks") {
+        void handleMergedGlobalTasks(res);
         return;
       }
 
-      const target = resolveRequestTarget(req, parsedUrl);
-      proxyHttpRequest(req, res, parsedUrl, target);
+      const target = prepareUpstream(req, url);
+      if (!target) return sendJson(res, 503, { error: "upstream_unavailable" });
+      proxyHttpRequest(req, res, url, target);
     });
-
     srv.on("upgrade", handleUpgrade);
-
     await new Promise((resolve, reject) => {
       srv.once("error", reject);
       srv.listen(0, "127.0.0.1", () => {
@@ -1275,60 +1058,46 @@ export function createMultihostMultiplexer({
         resolve();
       });
     });
-
     server = srv;
-    const addr = srv.address();
-    boundPort = typeof addr === "object" && addr ? addr.port : null;
-    syncPeers();
-    return `http://127.0.0.1:${boundPort}`;
+    if (!stopped) syncPeers();
+    return { url: `http://127.0.0.1:${srv.address().port}`, username, password };
+  }
+
+  function start() {
+    if (listening) return listening;
+    stopped = false;
+    listening = listen().catch((error) => {
+      listening = null;
+      throw error;
+    });
+    return listening;
   }
 
   async function stop() {
     stopped = true;
+    await listening?.catch(() => {});
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
     }
     stopLocalSse();
-    for (const state of peerStreams.values()) {
-      destroyPeerStream(state);
-    }
+    for (const state of peerStreams.values()) destroyPeerStream(state);
     peerStreams.clear();
-    for (const client of Array.from(sseClients)) {
-      try {
-        client.res.end();
-      } catch {
-      }
-    }
+    for (const client of sseClients) client.res.end();
     sseClients.clear();
+    for (const socket of upgradedSockets) socket.destroy();
+    upgradedSockets.clear();
 
     const srv = server;
+    if (srv) {
+      await new Promise((resolve) => {
+        srv.close(resolve);
+        srv.closeAllConnections();
+      });
+    }
     server = null;
-    boundPort = null;
-    if (!srv) return;
-    await new Promise((resolve) => {
-      try {
-        srv.close(() => resolve());
-        if (typeof srv.closeAllConnections === "function") {
-          srv.closeAllConnections();
-        }
-      } catch {
-        resolve();
-      }
-    });
+    listening = null;
   }
 
-  return {
-    start,
-    stop,
-    syncPeers,
-    getUrl: () => (boundPort ? `http://127.0.0.1:${boundPort}` : null),
-    getConnectedPeerIds: () => {
-      const ids = [];
-      for (const [peerId, st] of peerStreams.entries()) {
-        if (st.connected) ids.push(peerId);
-      }
-      return ids;
-    }
-  };
+  return { start, stop, syncPeers };
 }
