@@ -4,6 +4,7 @@ export function installIpcHooks() {
   const onInterceptors = new Map();
   const handleInterceptors = new Map();
   const handleObservers = new Map();
+  const handleTransformers = new Map();
 
   const originalOn = ipcMain.on.bind(ipcMain);
   const originalHandle = ipcMain.handle.bind(ipcMain);
@@ -24,6 +25,12 @@ export function installIpcHooks() {
     const list = handleObservers.get(channel) || [];
     list.push(fn);
     handleObservers.set(channel, list);
+  }
+
+  function transformHandle(channel, fn) {
+    const list = handleTransformers.get(channel) || [];
+    list.push(fn);
+    handleTransformers.set(channel, list);
   }
 
   ipcMain.on = function patchedIpcOn(channel, listener) {
@@ -60,7 +67,7 @@ export function installIpcHooks() {
           }
         }
       }
-      const result = await listener(event, ...args);
+      let result = await listener(event, ...args);
       const observers = handleObservers.get(channel);
       if (observers && observers.length > 0) {
         for (const observer of observers) {
@@ -68,6 +75,17 @@ export function installIpcHooks() {
             observer(result, event, ...args);
           } catch (err) {
             console.error(`[MultiToolMod] ipcMain.handle observer error on "${channel}":`, err);
+          }
+        }
+      }
+      const transformers = handleTransformers.get(channel);
+      if (transformers && transformers.length > 0) {
+        for (const transformer of transformers) {
+          try {
+            const next = await transformer(result, event, ...args);
+            if (next !== undefined) result = next;
+          } catch (err) {
+            console.error(`[MultiToolMod] ipcMain.handle transformer error on "${channel}":`, err);
           }
         }
       }
@@ -94,6 +112,7 @@ export function installIpcHooks() {
     interceptOn,
     interceptHandle,
     observeHandle,
+    transformHandle,
     handleMod,
     broadcast
   };

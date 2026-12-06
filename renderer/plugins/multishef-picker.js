@@ -16,6 +16,18 @@
 
 const LOCAL_HOSTS_STORAGE_KEY = "mtm.multishef.sessionHosts";
 const ROUTE_STORAGE_KEY = "gigatool.desktop.route";
+const VIRTUAL_DIR_PREFIX = "mtm-peer://";
+
+function parseVirtualDir(dir) {
+  if (typeof dir !== "string" || !dir.startsWith(VIRTUAL_DIR_PREFIX)) return null;
+  const rest = dir.slice(VIRTUAL_DIR_PREFIX.length);
+  const slashIdx = rest.indexOf("/");
+  if (slashIdx <= 0) return null;
+  const peerId = rest.slice(0, slashIdx);
+  const realDir = rest.slice(slashIdx + 1);
+  if (!peerId || !realDir) return null;
+  return { peerId, realDir };
+}
 
 function getLang() {
   return document.documentElement.lang === "en" ? "en" : "ru";
@@ -148,11 +160,11 @@ export function initMultishefPicker() {
   // Synchronous local cache of sessionID -> { peerId, url, name, directory, boundAt }
   let sessionHosts = loadLocalSessionHosts();
 
-  // Cache an allocated (not yet used) remote HomeChat directory per peer URL
+  // Cache an allocated (not yet used) remote HomeChat virtual directory per peer id / url
   const pendingRemoteDirs = new Map();
 
-  // Tracks whether the user explicitly picked a target while on "/" (New Chat)
-  let explicitHomeTarget = null;
+  // Target peer selected on "/" (New Chat); null = local computer ("Этот компьютер")
+  let selectedHomeTargetPeerId = null;
   let switchingDepth = 0;
   let routerUnsub = null;
   let startupRouteSynced = false;
@@ -215,33 +227,89 @@ export function initMultishefPicker() {
     return null;
   }
 
-  function getSessionHost(sessionId) {
-    if (!sessionId) return null;
-    const binding = sessionHosts[sessionId];
-    if (!binding || !binding.url) return null;
-    const peer = findPeerByIdOrUrl(binding.peerId, binding.url);
-    const url = normalizeUrl(peer?.url || binding.url);
-    if (!url) return null;
+  function getSessionHost(sessionId, dirSlug = null) {
+    if (sessionId) {
+      const binding = sessionHosts[sessionId];
+      if (binding && binding.url) {
+        const peer = findPeerByIdOrUrl(binding.peerId, binding.url);
+        const url = normalizeUrl(peer?.url || binding.url);
+        if (url) {
+          return {
+            kind: "remote",
+            peerId: peer?.id || binding.peerId || null,
+            url,
+            name: peer?.name || binding.name || url.replace(/^https?:\/\//i, ""),
+            token: peer?.token || "",
+            directory: binding.directory || null,
+            peer
+          };
+        }
+      }
+    }
+
+    if (dirSlug) {
+      const decoded = decodeBase64UrlSafe(dirSlug);
+      const virt = parseVirtualDir(decoded);
+      if (virt?.peerId) {
+        const peer = findPeerByIdOrUrl(virt.peerId, null);
+        if (peer) {
+          return {
+            kind: "remote",
+            peerId: peer.id,
+            url: normalizeUrl(peer.url),
+            name: peer.name,
+            token: peer.token || "",
+            directory: decoded,
+            peer
+          };
+        }
+      }
+    }
+
+    return null;
+  }
+
+  function getPendingDirCacheKey(target) {
+    if (!target) return "";
+    if (typeof target.peerId === "string" && target.peerId) return target.peerId;
+    if (typeof target.id === "string" && target.id && target.id !== "local") return target.id;
+    const url = normalizeUrl(target.url || target?.http?.url);
+    return url || "";
+  }
+
+  function getSelectedHomeTargetPeer() {
+    if (!selectedHomeTargetPeerId || !sharingState?.multishef?.enabled) return null;
+    const peer = findPeerByIdOrUrl(selectedHomeTargetPeerId, null);
+    if (!peer) return null;
     return {
-      kind: "remote",
-      peerId: peer?.id || binding.peerId || null,
-      url,
-      name: peer?.name || binding.name || url.replace(/^https?:\/\//i, ""),
-      token: peer?.token || "",
-      directory: binding.directory || null,
+      id: peer.id,
+      peerId: peer.id,
+      name: peer.name,
+      url: normalizeUrl(peer.url),
+      token: peer.token || "",
       peer
     };
   }
 
-  function isCurrentServerMatching(host) {
-    const srv = getServerApi();
-    if (!srv) return true;
-    if (!host) {
-      return Boolean(srv.isLocal?.());
+  function notifyHomeTargetChanged() {
+    try {
+      window.dispatchEvent(new CustomEvent("mtm-home-target-changed"));
+    } catch {
     }
-    if (srv.isLocal?.()) return false;
-    const curUrl = normalizeUrl(srv.current?.http?.url);
-    return curUrl === normalizeUrl(host.url);
+  }
+
+  function setSelectedHomeTargetPeerId(nextPeerId) {
+    const normalized = typeof nextPeerId === "string" && nextPeerId ? nextPeerId : null;
+    if (selectedHomeTargetPeerId === normalized) return;
+    selectedHomeTargetPeerId = normalized;
+    notifyHomeTargetChanged();
+  }
+
+  function ensureLocalMultiplexerServer() {
+    const srv = getServerApi();
+    if (srv && !srv.isLocal?.()) {
+      srv.setActive?.("sidecar");
+    }
   }
 
   function bumpSessionVisibility() {
@@ -260,8 +328,8 @@ export function initMultishefPicker() {
     return peer.live?.status === "online";
   }
 
-  function isSessionAvailable(sessionId) {
-    return isHostAvailable(getSessionHost(sessionId));
+  function isSessionAvailable(sessionId, dirSlug = null) {
+    return isHostAvailable(getSessionHost(sessionId, dirSlug));
   }
 
   function markPeerStatusLocally(peerId, url, status, extra = {}) {
@@ -354,61 +422,12 @@ export function initMultishefPicker() {
     saveLocalSessionHosts(sessionHosts);
   }
 
-  function activateServerForHost(host) {
-    const srv = getServerApi();
-    if (!srv) return;
-    if (!host) {
-      srv.setActive?.("sidecar");
-      return;
+  function navigateZeroFlicker(targetRoute, { replace = false, scroll = true } = {}) {
+    ensureLocalMultiplexerServer();
+    if (targetRoute && getCurrentRoute() !== targetRoute) {
+      setRouteSilently(targetRoute, { replace, scroll });
     }
-    const conn = {
-      type: "http",
-      displayName: host.name,
-      http: {
-        url: host.url,
-        username: "opencode",
-        ...(host.token ? { password: host.token } : {})
-      }
-    };
-    const added = srv.add?.(conn);
-    if (!added) {
-      srv.setActive?.(host.url);
-    }
-  }
-
-  function switchServerAndNavigate(targetRoute, host, { replace = false, scroll = true } = {}) {
-    const srv = getServerApi();
-    const router = getRouterApi();
-    if (!srv) return;
-
-    if (isCurrentServerMatching(host)) {
-      if (router && targetRoute && getCurrentRoute() !== targetRoute) {
-        setRouteSilently(targetRoute, { replace, scroll });
-      }
-      scheduleSync();
-      return;
-    }
-
-    switchingDepth += 1;
-    try {
-      // Move old router to "/" before swapping active server so the old server never
-      // fetches the target session and the new server never fetches the old session.
-      if (router && getCurrentRoute() !== "/") {
-        router.set({ value: "/", replace: true, scroll: false });
-      }
-      activateServerForHost(host);
-    } finally {
-      queueMicrotask(() => {
-        try {
-          if (router && targetRoute && targetRoute !== "/") {
-            router.set({ value: targetRoute, replace, scroll });
-          }
-        } finally {
-          switchingDepth = Math.max(0, switchingDepth - 1);
-          scheduleSync();
-        }
-      });
-    }
+    scheduleSync();
   }
 
   function findFirstAvailableSidebarChat() {
@@ -417,14 +436,14 @@ export function initMultishefPicker() {
       if (row.getAttribute("data-mtm-remote-unavailable") === "true") continue;
       if (row.closest('[aria-hidden="true"]')) continue;
       const sessionId = row.getAttribute("data-session-id");
-      if (!sessionId || !isSessionAvailable(sessionId)) continue;
       const link = row.querySelector('a[href*="/session/"]') || row.querySelector("a");
       const href = link?.getAttribute("href");
-      if (!href || !parseSessionRoute(href)) continue;
+      const parsed = parseSessionRoute(href);
+      if (!sessionId || !parsed || !isSessionAvailable(sessionId, parsed.dirSlug)) continue;
       return {
         href,
         sessionId,
-        host: getSessionHost(sessionId)
+        host: getSessionHost(sessionId, parsed.dirSlug)
       };
     }
     return null;
@@ -440,8 +459,8 @@ export function initMultishefPicker() {
     if (!first) return false;
 
     clearStartupFallback();
-    explicitHomeTarget = null;
-    switchServerAndNavigate(first.href, first.host, { replace: true, scroll: false });
+    setSelectedHomeTargetPeerId(null);
+    navigateZeroFlicker(first.href, { replace: true, scroll: false });
     return true;
   }
 
@@ -449,14 +468,10 @@ export function initMultishefPicker() {
     const token = ++recoveryToken;
     startupRemoteCandidate = null;
     clearStartupFallback();
-
-    const srv = getServerApi();
-    if (srv && !srv.isLocal?.()) {
-      activateServerForHost(null);
-    }
+    ensureLocalMultiplexerServer();
 
     const curParsed = parseSessionRoute(getCurrentRoute());
-    if (curParsed && !isSessionAvailable(curParsed.sessionId)) {
+    if (curParsed && !isSessionAvailable(curParsed.sessionId, curParsed.dirSlug)) {
       setRouteSilently("/", { replace: true, scroll: false });
     }
 
@@ -487,7 +502,7 @@ export function initMultishefPicker() {
 
     startupResolveInFlight = true;
     try {
-      const host = getSessionHost(candidate.sessionId);
+      const host = getSessionHost(candidate.sessionId, candidate.dirSlug);
       if (!sharingState?.multishef?.enabled || !host?.peer) {
         startupRemoteCandidate = null;
         if (candidate.token === recoveryToken) {
@@ -500,7 +515,7 @@ export function initMultishefPicker() {
       if (status === "online") {
         startupRemoteCandidate = null;
         if (candidate.token === recoveryToken) {
-          switchServerAndNavigate(candidate.route, host, { replace: true, scroll: false });
+          navigateZeroFlicker(candidate.route, { replace: true, scroll: false });
         }
         return;
       }
@@ -526,10 +541,7 @@ export function initMultishefPicker() {
 
       if (res?.ok) {
         markPeerStatusLocally(host.peer.id, host.url, "online", res);
-        switchServerAndNavigate(candidate.route, getSessionHost(candidate.sessionId) || host, {
-          replace: true,
-          scroll: false
-        });
+        navigateZeroFlicker(candidate.route, { replace: true, scroll: false });
       } else {
         markPeerStatusLocally(host.peer.id, host.url, res?.status || "offline", res || { ok: false });
         requestFallbackToFirstAvailableChat();
@@ -539,9 +551,10 @@ export function initMultishefPicker() {
     }
   }
 
-  // Exposed for `index-*.js` cross-host guards (settleHomeChatDirectory & pinnedSessions)
+  // Exposed for `index-*.js` cross-host guards (settleHomeChatDirectory & pinnedSessions):
+  // All online peers are live simultaneously through the multiplexer; offline peers stay protected from 404 cleanup.
   window.__multitoolModIsSessionOnCurrentServer = (sessionId) => {
-    return isCurrentServerMatching(getSessionHost(sessionId));
+    return isSessionAvailable(sessionId);
   };
 
   // Exposed for `index-*.js` reactive sidebar filtering (hides chats of unreachable remote peers)
@@ -549,7 +562,17 @@ export function initMultishefPicker() {
     return isSessionAvailable(sessionId);
   };
 
-  // Exposed for `index-*.js` ConnectionGate fallback if a remote HTTP server fails startup health check
+  // Exposed for `home-*.js` chunk patch: reactive New Chat target peer without switching server.key
+  window.__multitoolModGetHomeTargetPeer = () => {
+    return getSelectedHomeTargetPeer();
+  };
+
+  window.__multitoolModGetCachedRemoteHomeDir = (target) => {
+    const key = getPendingDirCacheKey(target);
+    return key ? pendingRemoteDirs.get(key) : undefined;
+  };
+
+  // Exposed for `index-*.js` ConnectionGate fallback if a legacy remote HTTP server fails startup health check
   window.__multitoolModOnRemoteUnreachable = (serverConn) => {
     window.__multitoolModPendingRemoteFallback = false;
     const url = normalizeUrl(serverConn?.http?.url);
@@ -570,46 +593,71 @@ export function initMultishefPicker() {
 
   // Exposed for `index-*.js` right after `client2.session.create(...)` succeeds
   window.__multitoolModOnSessionCreated = (created, sessionDirectory) => {
-    const srv = getServerApi();
-    explicitHomeTarget = null;
-    if (!created?.id || !srv || srv.isLocal?.()) {
+    const dir =
+      (typeof sessionDirectory === "string" && sessionDirectory) ||
+      (typeof created?.directory === "string" && created.directory) ||
+      "";
+    const virt = parseVirtualDir(dir);
+    let peer = virt?.peerId ? findPeerByIdOrUrl(virt.peerId, null) : null;
+
+    if (!peer && selectedHomeTargetPeerId) {
+      const selected = getSelectedHomeTargetPeer();
+      const cachedDir = selected ? pendingRemoteDirs.get(getPendingDirCacheKey(selected)) : null;
+      if (selected && (!dir || dir === cachedDir)) {
+        peer = selected.peer || findPeerByIdOrUrl(selected.id, selected.url);
+      }
+    }
+
+    if (!created?.id || !peer) {
+      setSelectedHomeTargetPeerId(null);
       scheduleSync();
       return;
     }
-    const curUrl = normalizeUrl(srv.current?.http?.url);
-    if (!curUrl) return;
-    pendingRemoteDirs.delete(curUrl);
-    const peer = findPeerByIdOrUrl(null, curUrl);
-    markPeerStatusLocally(peer?.id || null, peer?.url || curUrl, "online", { ok: true });
+
+    const peerUrl = normalizeUrl(peer.url);
+    pendingRemoteDirs.delete(peer.id);
+    if (peerUrl) pendingRemoteDirs.delete(peerUrl);
+    setSelectedHomeTargetPeerId(null);
+
+    markPeerStatusLocally(peer.id, peerUrl, "online", { ok: true });
     bindSessionLocallyAndPersist(
       created.id,
       {
-        peerId: peer?.id || null,
-        url: peer?.url || curUrl,
-        name: peer?.name || srv.name || curUrl.replace(/^https?:\/\//i, "")
+        peerId: peer.id,
+        url: peerUrl,
+        name: peer.name
       },
-      sessionDirectory || created.directory || null
+      dir || null
     );
     bumpSessionVisibility();
     scheduleSync();
   };
 
-  // Exposed for `home-*.js` chunk patch: allocates a fresh remote HomeChat folder via main process
-  window.__multitoolModAllocRemoteHomeDir = async (serverConn) => {
-    const url = normalizeUrl(serverConn?.http?.url);
-    if (!url) return undefined;
-    const cached = pendingRemoteDirs.get(url);
+  // Exposed for `home-*.js` chunk patch: allocates a fresh remote HomeChat virtual folder via main process
+  window.__multitoolModAllocRemoteHomeDir = async (source) => {
+    const url = normalizeUrl(source?.url || source?.http?.url);
+    const peerId = typeof source?.peerId === "string" && source.peerId
+      ? source.peerId
+      : typeof source?.id === "string" && source.id !== "local"
+        ? source.id
+        : null;
+    const peer = findPeerByIdOrUrl(peerId, url);
+    const effectiveUrl = normalizeUrl(peer?.url || url);
+    if (!effectiveUrl) return undefined;
+
+    const cacheKey = peer?.id || peerId || effectiveUrl;
+    const cached = pendingRemoteDirs.get(cacheKey);
     if (cached) return cached;
 
-    const peer = findPeerByIdOrUrl(null, url);
     try {
       const res = await api.allocRemoteChatDir?.({
-        peerId: peer?.id,
-        url,
-        token: peer?.token || serverConn?.http?.password || ""
+        peerId: peer?.id || peerId || undefined,
+        url: effectiveUrl,
+        token: peer?.token || source?.token || source?.http?.password || ""
       });
       if (res?.ok && res.directory) {
-        pendingRemoteDirs.set(url, res.directory);
+        pendingRemoteDirs.set(cacheKey, res.directory);
+        if (effectiveUrl !== cacheKey) pendingRemoteDirs.set(effectiveUrl, res.directory);
         return res.directory;
       }
     } catch (err) {
@@ -619,28 +667,18 @@ export function initMultishefPicker() {
   };
 
   function getActiveTarget() {
-    const srv = getServerApi();
-    if (!srv || srv.isLocal?.()) {
-      return { kind: "local", id: "local", name: getLang() === "en" ? "This computer" : "Этот компьютер", peer: null };
+    const selected = getSelectedHomeTargetPeer();
+    if (selected) {
+      return { kind: "remote", id: selected.id, name: selected.name, peer: selected.peer };
     }
-    const curUrl = normalizeUrl(srv.current?.http?.url);
-    const matched = findPeerByIdOrUrl(null, curUrl);
-    if (matched) {
-      return { kind: "remote", id: matched.id, name: matched.name, peer: matched };
-    }
-    return {
-      kind: "remote",
-      id: curUrl || "remote",
-      name: srv.name || curUrl.replace(/^https?:\/\//i, "") || "Remote",
-      peer: null
-    };
+    return { kind: "local", id: "local", name: getLang() === "en" ? "This computer" : "Этот компьютер", peer: null };
   }
 
   function selectNewChatLocal() {
     closePopover();
     cancelStartupRecovery();
-    explicitHomeTarget = "local";
-    switchServerAndNavigate("/", null);
+    setSelectedHomeTargetPeerId(null);
+    navigateZeroFlicker("/");
   }
 
   async function selectNewChatPeer(peer) {
@@ -662,14 +700,20 @@ export function initMultishefPicker() {
       markPeerStatusLocally(peer.id, peer.url, "online", res);
     }
 
-    explicitHomeTarget = peer.id;
-    switchServerAndNavigate("/", {
-      kind: "remote",
+    // Pre-allocate remote virtual directory before flipping the Home target signal so the
+    // composer switches directories synchronously with zero race condition and zero flicker.
+    const allocatedDir = await window.__multitoolModAllocRemoteHomeDir?.({
       peerId: peer.id,
       url: normalizeUrl(peer.url),
-      name: peer.name,
       token: peer.token || ""
     });
+    if (!allocatedDir) {
+      markPeerStatusLocally(peer.id, peer.url, "offline", { ok: false });
+      return;
+    }
+
+    setSelectedHomeTargetPeerId(peer.id);
+    navigateZeroFlicker("/");
   }
 
   function handleRouteChange(nextRoute) {
@@ -680,25 +724,18 @@ export function initMultishefPicker() {
 
     const parsed = parseSessionRoute(nextRoute);
     if (parsed) {
-      explicitHomeTarget = null;
-      const desiredHost = getSessionHost(parsed.sessionId);
+      setSelectedHomeTargetPeerId(null);
+      const desiredHost = getSessionHost(parsed.sessionId, parsed.dirSlug);
       if (desiredHost && !isHostAvailable(desiredHost)) {
         requestFallbackToFirstAvailableChat();
         return;
       }
       cancelStartupRecovery();
-      if (!isCurrentServerMatching(desiredHost)) {
-        switchServerAndNavigate(nextRoute, desiredHost);
-        return;
-      }
     } else if (nextRoute === "/") {
       cancelStartupRecovery();
-      // Opening "New Chat" resets back to local machine by default unless the user
-      // just explicitly chose a target in the New Chat picker.
-      const srv = getServerApi();
-      if (!explicitHomeTarget && srv && !srv.isLocal?.()) {
-        switchServerAndNavigate("/", null);
-        return;
+      const selected = getSelectedHomeTargetPeer();
+      if (selected && !isHostAvailable({ peer: selected.peer, peerId: selected.id, url: selected.url })) {
+        setSelectedHomeTargetPeerId(null);
       }
     } else {
       cancelStartupRecovery();
@@ -726,6 +763,9 @@ export function initMultishefPicker() {
     if (!srv || !router) return;
     startupRouteSynced = true;
 
+    // Ensure the app stays on the single local multiplexer ("sidecar") server
+    ensureLocalMultiplexerServer();
+
     if (window.__multitoolModPendingRemoteFallback) {
       window.__multitoolModPendingRemoteFallback = false;
       requestFallbackToFirstAvailableChat();
@@ -736,38 +776,25 @@ export function initMultishefPicker() {
     const currentRoute = getCurrentRoute();
     const parsed = parseSessionRoute(currentRoute);
     if (parsed) {
-      const desiredHost = getSessionHost(parsed.sessionId);
-      if (desiredHost) {
-        if (isHostAvailable(desiredHost)) {
-          if (!isCurrentServerMatching(desiredHost)) {
-            switchServerAndNavigate(currentRoute, desiredHost, { replace: true, scroll: false });
-          }
-        } else {
-          // Never switch to an unverified/unreachable remote server before checking availability
-          // (otherwise ConnectionGate blocks startup with the "Could not reach <peer>" screen).
-          const token = ++recoveryToken;
-          startupRemoteCandidate = {
-            token,
-            route: currentRoute,
-            sessionId: parsed.sessionId,
-            host: desiredHost
-          };
-          if (!srv.isLocal?.()) {
-            activateServerForHost(null);
-          }
-          setRouteSilently("/", { replace: true, scroll: false });
-          void resolveStartupRemoteCandidate();
-        }
-      } else if (!srv.isLocal?.()) {
-        switchServerAndNavigate(currentRoute, null, { replace: true, scroll: false });
+      const desiredHost = getSessionHost(parsed.sessionId, parsed.dirSlug);
+      if (desiredHost && !isHostAvailable(desiredHost)) {
+        const token = ++recoveryToken;
+        startupRemoteCandidate = {
+          token,
+          route: currentRoute,
+          sessionId: parsed.sessionId,
+          dirSlug: parsed.dirSlug,
+          host: desiredHost
+        };
+        setRouteSilently("/", { replace: true, scroll: false });
+        void resolveStartupRemoteCandidate();
       }
-    } else if (currentRoute === "/" && !explicitHomeTarget && !srv.isLocal?.()) {
-      switchServerAndNavigate("/", null, { replace: true, scroll: false });
     }
     scheduleSync();
   }
 
-  // Capture-phase click interceptor for seamless per-chat switching between local & remote chats
+  // Capture-phase click guard: blocks clicking offline remote chats and tracks subagent links,
+  // while letting all available local & remote chats navigate natively with ZERO flicker.
   document.addEventListener(
     "click",
     (ev) => {
@@ -782,29 +809,27 @@ export function initMultishefPicker() {
       const parsed = parseSessionRoute(href);
       if (!parsed) return;
 
-      let desiredHost = getSessionHost(parsed.sessionId);
+      let desiredHost = getSessionHost(parsed.sessionId, parsed.dirSlug);
 
-      // If clicking a subagent/child session link inside an active remote chat pane
-      // (not a root chat row in the sidebar), keep it bound to the current remote host.
+      // If clicking a subagent/child session link inside an active remote chat pane,
+      // bind the child session to the same remote peer without interrupting native navigation.
       if (!desiredHost) {
-        const srv = getServerApi();
         const inSidebarRow = Boolean(link.closest("[data-session-id]"));
-        if (!inSidebarRow && srv && !srv.isLocal?.()) {
+        if (!inSidebarRow) {
           const curRoute = parseSessionRoute(getCurrentRoute());
-          if (curRoute && curRoute.dirSlug === parsed.dirSlug) {
-            const curUrl = normalizeUrl(srv.current?.http?.url);
-            const peer = findPeerByIdOrUrl(null, curUrl);
+          const curHost = curRoute ? getSessionHost(curRoute.sessionId, curRoute.dirSlug) : null;
+          if (curHost && curRoute && curRoute.dirSlug === parsed.dirSlug) {
             const dir = decodeBase64UrlSafe(parsed.dirSlug);
             bindSessionLocallyAndPersist(
               parsed.sessionId,
               {
-                peerId: peer?.id || null,
-                url: peer?.url || curUrl,
-                name: peer?.name || srv.name || curUrl.replace(/^https?:\/\//i, "")
+                peerId: curHost.peerId,
+                url: curHost.url,
+                name: curHost.name
               },
               dir
             );
-            desiredHost = getSessionHost(parsed.sessionId);
+            desiredHost = getSessionHost(parsed.sessionId, parsed.dirSlug);
           }
         }
       }
@@ -816,13 +841,7 @@ export function initMultishefPicker() {
       }
 
       cancelStartupRecovery();
-
-      if (!isCurrentServerMatching(desiredHost)) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        explicitHomeTarget = null;
-        switchServerAndNavigate(href, desiredHost);
-      }
+      setSelectedHomeTargetPeerId(null);
     },
     true
   );
@@ -1138,7 +1157,8 @@ export function initMultishefPicker() {
       const link = row.querySelector('a[href*="/session/"]') || row.querySelector("a");
       if (!link) continue;
 
-      const host = getSessionHost(sessionId);
+      const parsedLink = parseSessionRoute(link.getAttribute("href"));
+      const host = getSessionHost(sessionId, parsedLink?.dirSlug || null);
       const existingBadge = link.querySelector("[data-mtm-host-badge]");
 
       if (!host) {
@@ -1226,21 +1246,26 @@ export function initMultishefPicker() {
       const curRoute = getCurrentRoute();
       const curParsed = parseSessionRoute(curRoute);
       if (curParsed) {
-        const host = getSessionHost(curParsed.sessionId);
+        const host = getSessionHost(curParsed.sessionId, curParsed.dirSlug);
         if (host && !isHostAvailable(host)) {
           const token = ++recoveryToken;
           startupRemoteCandidate = {
             token,
             route: curRoute,
             sessionId: curParsed.sessionId,
+            dirSlug: curParsed.dirSlug,
             host
           };
-          const srv = getServerApi();
-          if (srv && !srv.isLocal?.()) {
-            activateServerForHost(null);
-          }
+          ensureLocalMultiplexerServer();
           setRouteSilently("/", { replace: true, scroll: false });
         }
+      }
+    }
+
+    if (selectedHomeTargetPeerId) {
+      const selected = getSelectedHomeTargetPeer();
+      if (!selected || !isHostAvailable({ peer: selected.peer, peerId: selected.id, url: selected.url })) {
+        setSelectedHomeTargetPeerId(null);
       }
     }
 

@@ -10,6 +10,10 @@ import {
   createEndpointDiscovery,
   parseDirectConnectionInput
 } from "../network/endpoints.mjs";
+import {
+  createMultihostMultiplexer,
+  makeVirtualDir
+} from "../network/multiplexer.mjs";
 
 const DIRECT_PROTOCOL_VERSION = 1;
 const PEER_PROBE_TIMEOUT_MS = 4500;
@@ -277,6 +281,38 @@ export function transformIndexServerBridge(code) {
     }
   }
 
+  // Guard local-only Electron APIs when inspecting a scoped virtual remote directory (`mtm-peer://...`)
+  const computerUseRe =
+    /(if\s*\(\s*directory\s*!==\s*"global"\s*&&\s*platform\d*\.computerUseGetState\s*&&\s*server\.isLocal\(\))/;
+  if (computerUseRe.test(patched)) {
+    patched = patched.replace(
+      computerUseRe,
+      (full) => `${full} && !directory.startsWith("mtm-peer://")`
+    );
+    notes.push("remote computerUse guard");
+  }
+
+  const canRevealRe =
+    /const\s+canReveal\s*=\s*createMemo\(\(\)\s*=>\s*canUseNativeFileMenu\((platform\d*),\s*!!server\.isLocal\(\)\)\);/;
+  if (canRevealRe.test(patched)) {
+    patched = patched.replace(
+      canRevealRe,
+      (_full, platVar) =>
+        `const canReveal = createMemo(() => canUseNativeFileMenu(${platVar}, !!server.isLocal() && !String(sdk.directory || "").startsWith("mtm-peer://")));`
+    );
+    notes.push("remote canReveal guard");
+  }
+
+  const mediaShownRe =
+    /(const\s+shown\d*\s*=\s*\(\)\s*=>\s*!!server\.isLocal\(\))(\s*&&\s*\(picture\(\)\s*&&\s*!!platform\d*\.readFileAsDataUrl)/;
+  if (mediaShownRe.test(patched)) {
+    patched = patched.replace(
+      mediaShownRe,
+      (_full, head, tail) => `${head} && !String(sdk.directory || "").startsWith("mtm-peer://")${tail}`
+    );
+    notes.push("remote media preview guard");
+  }
+
   return {
     applied: true,
     code: patched,
@@ -299,18 +335,40 @@ export function transformHomeRemoteDir(code) {
     return { applied: false, code, note: "homePromptDirectory anchor not found" };
   }
   const replacement =
-    `const [mtmRemoteHomeDir] = createResource(\n` +
-    `    () => (!server.isLocal() && server.current?.http?.url) ? { url: server.current.http.url, generation: homeChatFolders.generation() } : void 0,\n` +
-    `    async () => {\n` +
+    `const [mtmTargetPeer, setMtmTargetPeer] = createSignal(\n` +
+    `    typeof window !== "undefined" ? window.__multitoolModGetHomeTargetPeer?.() || null : null\n` +
+    `  );\n` +
+    `  if (typeof window !== "undefined") {\n` +
+    `    const __mtmOnTarget = () => setMtmTargetPeer(window.__multitoolModGetHomeTargetPeer?.() || null);\n` +
+    `    window.addEventListener("mtm-home-target-changed", __mtmOnTarget);\n` +
+    `    onCleanup(() => window.removeEventListener("mtm-home-target-changed", __mtmOnTarget));\n` +
+    `  }\n` +
+    `  const [mtmRemoteHomeDir] = createResource(\n` +
+    `    () => {\n` +
+    `      const target = mtmTargetPeer();\n` +
+    `      if (target && target.url) {\n` +
+    `        return { peerId: target.id || null, url: target.url, token: target.token || "", generation: homeChatFolders.generation() };\n` +
+    `      }\n` +
+    `      if (!server.isLocal() && server.current?.http?.url) {\n` +
+    `        return { peerId: null, url: server.current.http.url, token: server.current.http.password || "", generation: homeChatFolders.generation() };\n` +
+    `      }\n` +
+    `      return void 0;\n` +
+    `    },\n` +
+    `    async (source) => {\n` +
     `      try {\n` +
     `        const fn = typeof window !== "undefined" ? window.__multitoolModAllocRemoteHomeDir : void 0;\n` +
-    `        if (typeof fn === "function") return await fn(server.current);\n` +
+    `        if (typeof fn === "function") return await fn(source);\n` +
     `      } catch {\n` +
     `      }\n` +
     `      return void 0;\n` +
     `    }\n` +
     `  );\n` +
     `  const homePromptDirectory = createMemo(() => {\n` +
+    `    const target = mtmTargetPeer();\n` +
+    `    if (target && target.url) {\n` +
+    `      const cached = typeof window !== "undefined" ? window.__multitoolModGetCachedRemoteHomeDir?.(target) : void 0;\n` +
+    `      return cached || mtmRemoteHomeDir();\n` +
+    `    }\n` +
     `    if (server.isLocal() && platform.createHomeChatDirectory) {\n` +
     `      const current = homeChatDirectory();\n` +
     `      if (current?.generation === homeChatFolders.generation() && current.directory && !layout.homeChats.list().some((chat) => chat.directory === current.directory)) {\n` +
@@ -1018,8 +1076,28 @@ export function createNetworkSharingPlugin() {
         return run;
       }
 
-      // Observe MultiTool's local sidecar startup via IPC (zero app.asar modification)
-      ipc.observeHandle("await-initialization", (res) => {
+      // Local multi-host HTTP/SSE/WS multiplexer: keeps renderer bound to a single "sidecar" server
+      // so chat switching never remounts the app while all peers stream live sidebar activity.
+      const multiplexer = createMultihostMultiplexer({
+        getLocalSidecar: () => localSidecar,
+        getPeers: () => config.get().sharing.multishef.peers || [],
+        getSessionHosts: () => config.get().sharing.multishef.sessionHosts || {},
+        isMultishefEnabled: () => Boolean(config.get().sharing.multishef.enabled),
+        onPeerLiveStatus: (peerId, status) => {
+          const prev = peerHealth.get(peerId);
+          if (prev?.status === status) return;
+          peerHealth.set(peerId, {
+            ...(prev || {}),
+            ok: status === "online",
+            status,
+            checkedAt: Date.now()
+          });
+          void broadcastState();
+        }
+      });
+
+      // Capture real local sidecar and transparently route renderer through local loopback multiplexer
+      ipc.transformHandle("await-initialization", async (res) => {
         if (res && typeof res.url === "string" && res.url.startsWith("http")) {
           localSidecar = {
             url: res.url,
@@ -1027,8 +1105,20 @@ export function createNetworkSharingPlugin() {
             password: res.password || ""
           };
           console.log(`[MultiToolMod] Captured local sidecar target: ${localSidecar.url}`);
-          void broadcastState();
+          try {
+            const muxUrl = await multiplexer.start();
+            console.log(`[MultiToolMod] Multi-host multiplexer listening at: ${muxUrl}`);
+            void broadcastState();
+            return {
+              ...res,
+              url: muxUrl
+            };
+          } catch (err) {
+            console.warn("[MultiToolMod] Failed to start multi-host multiplexer, using direct sidecar:", err?.message || err);
+            void broadcastState();
+          }
         }
+        return res;
       });
 
       // Minimal in-memory protocol patches for MultiShef server switching & remote HomeChat dir
@@ -1066,6 +1156,7 @@ export function createNetworkSharingPlugin() {
           clearInterval(peerPollTimer);
           peerPollTimer = null;
         }
+        void multiplexer.stop();
         void stopDirectServer();
       });
 
@@ -1129,6 +1220,7 @@ export function createNetworkSharingPlugin() {
         if (typeof patch?.defaultTargetId === "string") nextPatch.defaultTargetId = patch.defaultTargetId;
         const nextCfg = config.update({ sharing: { multishef: nextPatch } });
         ipc.broadcast("mod:config-changed", nextCfg);
+        multiplexer.syncPeers();
         if (nextPatch.enabled === true && nextCfg.sharing.multishef.peers.length > 0) {
           void probeAllPeers({ timeoutMs: PEER_BACKGROUND_PROBE_TIMEOUT_MS, forceBroadcast: true });
         }
@@ -1189,6 +1281,7 @@ export function createNetworkSharingPlugin() {
           }
         });
         ipc.broadcast("mod:config-changed", nextCfg);
+        multiplexer.syncPeers();
         const state = await broadcastState();
         return { peer: newPeer, probe, state };
       });
@@ -1234,6 +1327,7 @@ export function createNetworkSharingPlugin() {
           }
         });
         ipc.broadcast("mod:config-changed", nextCfg);
+        multiplexer.syncPeers();
 
         const probe = await probePeerDirect({ url: updated.url, token: updated.token });
         peerHealth.set(peerId, probe);
@@ -1247,6 +1341,7 @@ export function createNetworkSharingPlugin() {
         peerHealth.delete(peerId);
         const nextCfg = config.update({ sharing: { multishef: { peers: nextPeers } } });
         ipc.broadcast("mod:config-changed", nextCfg);
+        multiplexer.syncPeers();
         return broadcastState();
       });
 
@@ -1268,6 +1363,17 @@ export function createNetworkSharingPlugin() {
           "Content-Type": "application/json"
         };
 
+        const effectivePeerId = matched?.id || peerId || null;
+        const wrapDir = (rawDir) => {
+          const clean = rawDir.trim();
+          return {
+            ok: true,
+            directory: effectivePeerId ? makeVirtualDir(effectivePeerId, clean) : clean,
+            remoteDirectory: clean,
+            peerId: effectivePeerId
+          };
+        };
+
         // 1) Try our direct HomeChat allocator endpoint on the remote MultiTool
         try {
           const res = await fetch(`${targetUrl}/api/v1/multitool/home-chat-dir`, {
@@ -1279,7 +1385,7 @@ export function createNetworkSharingPlugin() {
           if (res.ok) {
             const data = await res.json().catch(() => ({}));
             if (typeof data?.directory === "string" && data.directory.trim()) {
-              return { ok: true, directory: data.directory.trim() };
+              return wrapDir(data.directory);
             }
           }
         } catch {
@@ -1296,7 +1402,7 @@ export function createNetworkSharingPlugin() {
             const data = await res.json().catch(() => ({}));
             const dir = data?.directory || data?.worktree || data?.home;
             if (typeof dir === "string" && dir.trim()) {
-              return { ok: true, directory: dir.trim() };
+              return wrapDir(dir);
             }
           }
         } catch {
