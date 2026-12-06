@@ -121,7 +121,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     contextHoverTooltip: true,
     meetingsInSidePanel: true,
     unifiedRightPanel: true,
-    queuedMessagesInChat: true
+    queuedMessagesInChat: true,
+    modelPicker: true
   },
   appearance: {
     // Compact icon-only sidebar footer (Settings + Limits) and Theme toggle in window titlebar
@@ -207,6 +208,9 @@ function normalizeConfig(raw) {
   }
   if (typeof raw.behavior?.queuedMessagesInChat === "boolean") {
     base.behavior.queuedMessagesInChat = raw.behavior.queuedMessagesInChat;
+  }
+  if (typeof raw.behavior?.modelPicker === "boolean") {
+    base.behavior.modelPicker = raw.behavior.modelPicker;
   }
 
   const a = raw.appearance && typeof raw.appearance === "object" ? raw.appearance : {};
