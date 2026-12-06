@@ -4,6 +4,7 @@ import { createWindowIconSettingsSection, initWindowIconSync } from "./plugins/w
 import {
   createContextTooltipBehaviorSettingsSection,
   createDevtoolsSettingsSection,
+  createMeetingsBehaviorSettingsSection,
   createSidebarBehaviorSettingsSection
 } from "./plugins/behavior-settings.js";
 import { createUpdateSettingsSection } from "./plugins/update-settings.js";
@@ -14,6 +15,7 @@ import { initMiniToolbars } from "./plugins/mini-toolbars.js";
 import { initSidebarInbox } from "./plugins/sidebar-inbox.js";
 import { initHeaderWordmark } from "./plugins/header-wordmark.js";
 import { initUnifiedTitlebar } from "./plugins/unified-titlebar.js";
+import { initMeetingsPanel } from "./plugins/meetings-panel.js";
 
 function bootstrapRenderer() {
   if (window.__multitoolModRendererBooted) return;
@@ -30,6 +32,7 @@ function bootstrapRenderer() {
   registerSettingsSection(createSharingSettingsSection());
   registerSettingsSection(createUpdateSettingsSection());
   registerSettingsSection(createSidebarBehaviorSettingsSection());
+  registerSettingsSection(createMeetingsBehaviorSettingsSection());
   registerSettingsSection(createContextTooltipBehaviorSettingsSection());
   registerSettingsSection(createDevtoolsSettingsSection());
   initSettingsHost();
@@ -39,6 +42,7 @@ function bootstrapRenderer() {
   initSidebarInbox();
   initHeaderWordmark();
   initUnifiedTitlebar();
+  initMeetingsPanel();
   initMultishefPicker();
 
   console.log("[MultiToolMod] Renderer initialized");

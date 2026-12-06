@@ -246,6 +246,7 @@ export function initUnifiedTitlebar() {
     unifiedBar = document.createElement("div");
     unifiedBar.className = "mtm-unified-bar";
     unifiedBar.setAttribute("data-mtm-unified-bar", "true");
+    unifiedBar.setAttribute("data-tooltip-group", "");
 
     unifiedContent = document.createElement("div");
     unifiedContent.className = "mtm-unified-content";

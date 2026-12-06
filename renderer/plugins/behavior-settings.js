@@ -130,6 +130,21 @@ export function createContextTooltipBehaviorSettingsSection() {
   });
 }
 
+export function createMeetingsBehaviorSettingsSection() {
+  return createBehaviorToggle({
+    id: "meetings-behavior",
+    group: "behavior",
+    key: "meetingsInSidePanel",
+    defaultEnabled: true,
+    heading: { ru: "Встречи", en: "Meetings" },
+    title: { ru: "Перенести «Встречи» в боковую панель", en: "Move Meetings to side panel" },
+    description: {
+      ru: "Добавляет кнопку «Встречи» рядом с «Файлами» и «Браузером», открывает встречи в правой боковой панели и скрывает кнопку из левой боковой панели.",
+      en: "Adds a Meetings button next to Files and Browser, opens Meetings inside the right side panel, and removes the button from the left sidebar."
+    }
+  });
+}
+
 export function createDevtoolsSettingsSection() {
   return createBehaviorToggle({
     id: "devtools-settings",

@@ -1677,9 +1677,16 @@ html[data-mtm-unified-titlebar="true"]:has(
 /* Hide redundant side-panel close button in unified titlebar (panel can be closed via its toggle button) */
 .mtm-unified-bar #opencode-side-panel-top button[data-telemetry-action="browser.panel.close"],
 .mtm-unified-bar #opencode-side-panel-top button[data-telemetry-action="file.panel.close"],
+.mtm-unified-bar #opencode-side-panel-top button[data-telemetry-action="meetings.panel.close"],
 .mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky > div:last-child > :has(button[data-telemetry-action="browser.panel.close"]),
-.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky > div:last-child > :has(button[data-telemetry-action="file.panel.close"]) {
+.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky > div:last-child > :has(button[data-telemetry-action="file.panel.close"]),
+.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky > div:last-child > :has(button[data-telemetry-action="meetings.panel.close"]) {
   display: none !important;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] > [data-slot="tabs-trigger-wrapper"][data-value="meetings"] [data-component="icon"] {
+  width: 14px;
+  height: 14px;
 }
 
 /* Collapse the stock chat header once its controls and side panel bar are moved to the window strip */
@@ -3055,4 +3062,95 @@ html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-row="true"]:is([data-selecte
 .mtm-cmd-footer-action:hover {
   background: var(--state-hover, var(--deslop-primary-10, rgba(127, 127, 127, 0.14)));
   color: var(--foreground);
+}
+
+/* ============================================================================
+ * Meetings in Side Panel ("Перенести «Встречи» в боковую панель")
+ * ============================================================================ */
+
+/* Hide the Meetings button in the left sidebar when moved to the right side panel */
+html[data-mtm-meetings-panel="true"] [data-component="sidebar"] [data-mtm-memento-sidebar="true"]:not(:has(.memento-record-capsule)) {
+  display: none !important;
+}
+
+html[data-mtm-meetings-panel="true"] [data-component="sidebar"] [data-mtm-memento-sidebar="true"] > :not(.memento-record-capsule):not(:has(.memento-record-capsule)) {
+  display: none !important;
+}
+
+html[data-mtm-meetings-panel="true"][data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="meetings"] {
+  display: none !important;
+}
+
+/* Status dots on the header Meetings toggle button (unread / live recording) */
+.mtm-meetings-toggle-btn {
+  position: relative;
+}
+
+.mtm-meetings-toggle-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+
+.mtm-meetings-toggle-dot-unread {
+  background: var(--deslop-blue, #38bdf8);
+}
+
+.mtm-meetings-toggle-dot-recording {
+  background: var(--deslop-red, #ef4444);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--deslop-red, #ef4444) 28%, transparent);
+}
+
+/* Compact sub-toolbar inside the Meetings side panel (Back/Switcher + Record/Upload/Search/Share/Download) */
+.mtm-meetings-panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 44px;
+  padding: 4px 8px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-weaker-base);
+  background: var(--background-base);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mtm-meetings-panel-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.mtm-meetings-panel-bar-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mtm-meetings-panel-bar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mtm-meetings-panel-bar .memento-header {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.mtm-meetings-panel-surface {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.mtm-meetings-panel-surface .memento-surface {
+  flex: 1;
+  min-height: 0;
 }

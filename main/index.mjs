@@ -15,6 +15,7 @@ import { createSettingsTabPlugin } from "./plugins/settings-tab.mjs";
 import { createSidebarEdgePlugin } from "./plugins/sidebar-edge.mjs";
 import { createSidebarInboxPlugin } from "./plugins/sidebar-inbox.mjs";
 import { createContextTooltipPlugin } from "./plugins/context-tooltip.mjs";
+import { createMeetingsPanelPlugin } from "./plugins/meetings-panel.mjs";
 
 let initialized = false;
 
@@ -57,6 +58,7 @@ export async function bootstrap(env) {
   plugins.register(createSidebarEdgePlugin());
   plugins.register(createSidebarInboxPlugin());
   plugins.register(createContextTooltipPlugin());
+  plugins.register(createMeetingsPanelPlugin());
   await plugins.initAll();
 
   // Core mod IPC endpoints
