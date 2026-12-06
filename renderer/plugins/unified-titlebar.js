@@ -373,13 +373,21 @@ export function initUnifiedTitlebar() {
 
       const rawSidePanelWidth = mainShell.style.getPropertyValue("--session-side-panel")?.trim() || "0px";
       const sidePanelWidth = Number.parseFloat(rawSidePanelWidth) || 0;
+      const mainWidth = mainShell.clientWidth;
+      const snappedSidePanelWidth =
+        sidePanelWidth > 0 && mainWidth > 0
+          ? Math.max(0, Math.round(mainWidth) - Math.round(mainWidth - sidePanelWidth))
+          : Math.round(sidePanelWidth);
       const sidePanelExpanded = mainShell.hasAttribute("data-side-panel-expanded");
       const sidePanelResizing = mainShell.hasAttribute("data-side-panel-resizing");
       const sidePanelEdgeHover = mainShell.hasAttribute("data-side-panel-edge");
       const sidePanelHasContent = Boolean(!splitOpen && sidePanelTop && sidePanelTop.childElementCount > 0);
       const sidePanelDocked = Boolean(sidePanelHasContent && (sidePanelWidth > 0 || sidePanelExpanded));
 
-      unifiedBar.style.setProperty("--session-side-panel", sidePanelDocked ? rawSidePanelWidth : "0px");
+      unifiedBar.style.setProperty(
+        "--session-side-panel",
+        sidePanelDocked && snappedSidePanelWidth > 0 ? `${snappedSidePanelWidth}px` : "0px"
+      );
       unifiedBar.toggleAttribute("data-mtm-side-panel-docked", sidePanelDocked);
       unifiedBar.toggleAttribute("data-side-panel-expanded", sidePanelHasContent && sidePanelExpanded);
       unifiedBar.toggleAttribute("data-side-panel-resizing", sidePanelResizing);
@@ -437,7 +445,7 @@ export function initUnifiedTitlebar() {
         "data-side-panel-edge"
       ]
     });
-    syncResizeTargets([strip, controls, brandBlock, titlebarSlot]);
+    syncResizeTargets([strip, controls, brandBlock, titlebarSlot, mainShell]);
 
     syncGeometry();
   }

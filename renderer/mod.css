@@ -1547,10 +1547,30 @@ html[data-mtm-unified-titlebar="true"]:has(
   top: 0;
   height: calc(100% + 1px);
   z-index: 30;
+  width: 2px;
+  right: calc(var(--session-side-panel, 0px) - 1px) !important;
+  translate: none !important;
+  transform: none !important;
 }
 
 .mtm-unified-bar[data-side-panel-expanded] > [data-mtm-unified-part="side-panel-edge"] {
   display: none;
+}
+
+/* Keep the titlebar segment of the right panel divider highlighted on hover/drag even after resize cleanup */
+html[data-mtm-unified-titlebar="true"]:has(
+  [data-component="panel-resize"] [data-component="resize-handle"]:hover
+) .mtm-unified-bar[data-mtm-side-panel-docked] > [data-mtm-unified-part="side-panel-edge"] {
+  opacity: 1;
+  transition: opacity 300ms ease 150ms;
+}
+
+html[data-mtm-unified-titlebar="true"]:has(
+  [data-component="panel-resize"] [data-component="resize-handle"]:active,
+  [data-component="panel-resize"][data-sizing]
+) .mtm-unified-bar[data-mtm-side-panel-docked] > [data-mtm-unified-part="side-panel-edge"] {
+  opacity: 1;
+  transition: none;
 }
 
 /* Compact tabs, icons, typography & action buttons inside the titlebar side panel strip */
