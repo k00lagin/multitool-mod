@@ -5,6 +5,7 @@ import {
   createContextTooltipBehaviorSettingsSection,
   createDevtoolsSettingsSection,
   createMeetingsBehaviorSettingsSection,
+  createModelPickerBehaviorSettingsSection,
   createQueuedMessagesBehaviorSettingsSection,
   createRightPanelBehaviorSettingsSection,
   createSidebarBehaviorSettingsSection
@@ -40,6 +41,7 @@ function bootstrapRenderer() {
   registerSettingsSection(createMeetingsBehaviorSettingsSection());
   registerSettingsSection(createQueuedMessagesBehaviorSettingsSection());
   registerSettingsSection(createContextTooltipBehaviorSettingsSection());
+  registerSettingsSection(createModelPickerBehaviorSettingsSection());
   registerSettingsSection(createDevtoolsSettingsSection());
   initSettingsHost();
   initUpdateToast();

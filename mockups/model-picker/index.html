@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Пикер моделей · макет MultiToolMod</title>
+  <link rel="stylesheet" href="picker.css">
+  <script src="picker.js" defer></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="mp-g-gemini" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#4f8df5"/>
+        <stop offset="0.6" stop-color="#9b72cb"/>
+        <stop offset="1" stop-color="#d96570"/>
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <div class="stage">
+    <div class="app">
+      <aside class="app-sidebar">
+        <div class="app-brand">MultiTool</div>
+        <button type="button" class="app-newchat" tabindex="-1">Новый чат</button>
+        <nav class="app-chats" aria-label="Чаты">
+          <span class="app-chat is-active">Онбординг в три шага</span>
+          <span class="app-chat">Ревью PR #482</span>
+          <span class="app-chat">Миграция на Vite 7</span>
+          <span class="app-chat">Флейки в e2e логине</span>
+          <span class="app-chat">Кэш превью картинок</span>
+        </nav>
+      </aside>
+
+      <main class="app-main">
+        <header class="app-header">
+          <span class="app-header-title">Онбординг в три шага</span>
+          <span class="app-header-project">web-console</span>
+        </header>
+
+        <div class="feed">
+          <div class="msg msg-user">Сократи онбординг до трёх шагов вместо пяти и добавь тонкий прогресс-бар сверху.</div>
+          <div class="msg msg-agent">
+            <p>Готово. Шаги «Профиль» и «Предпочтения» объединены в один, приглашение команды стало последним шагом. Прогресс-бар висит над карточкой и анимируется при переходе между шагами.</p>
+            <pre><code>const steps = ["welcome", "workspace", "invite"];</code></pre>
+            <p>Пропустить можно только первый шаг.</p>
+          </div>
+        </div>
+
+        <div class="composer">
+          <textarea class="composer-input" rows="2" placeholder="Спросите что угодно, «/» для команд"></textarea>
+          <div class="composer-bar">
+            <div class="composer-left">
+              <button type="button" class="icon-btn" tabindex="-1" aria-label="Прикрепить файл">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              </button>
+              <div class="trigger-slot" id="model-trigger-slot"></div>
+            </div>
+            <div class="composer-right">
+              <button type="button" class="perm-btn" tabindex="-1">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><path d="M4.2 3.1 8 1.75l4.25 1.5v3.9c0 1.1-.22 2.1-.65 2.98M10.7 12.3C9.9 13.1 9 13.7 8 14.25 5.3 12.9 3.75 10.6 3.75 7.15V4.9M2 2l12 12" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Полный доступ</span>
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true"><path d="M4.5 9.5 8 6l3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button type="button" class="send-btn" tabindex="-1" aria-label="Отправить">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><path d="M8 13V3.5M4 7l4-4 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      </main>
+    </div>
+
+    <aside class="panel" aria-label="Управление макетом">
+      <h1 class="panel-title">Новый пикер моделей</h1>
+      <p class="panel-lead">Интерактивный макет для MultiToolMod. Пикер открывается кнопкой модели в поле ввода.</p>
+
+      <section class="panel-block">
+        <h2 class="panel-h">Настройки мода › Поведение</h2>
+        <div class="setting-card">
+          <div class="setting-row">
+            <div class="setting-main">
+              <div class="setting-title">Новый пикер моделей</div>
+              <p class="setting-desc">Заменяет стандартный выбор модели в поле ввода: вкладки провайдеров и избранного, горячие клавиши и шкала рассуждения.</p>
+            </div>
+            <button type="button" class="switch" role="switch" id="toggle-enabled" aria-checked="true" aria-label="Новый пикер моделей">
+              <span class="switch-thumb"></span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-block">
+        <h2 class="panel-h">Клавиши</h2>
+        <dl class="keys">
+          <div><dt><kbd class="mp-kbd">Ctrl+M</kbd></dt><dd>Открыть или закрыть</dd></div>
+          <div><dt><kbd class="mp-kbd">Ctrl+1…9, 0</kbd></dt><dd>Модель из текущего списка</dd></div>
+          <div><dt><kbd class="mp-kbd">↑</kbd><kbd class="mp-kbd">↓</kbd><kbd class="mp-kbd">Enter</kbd></dt><dd>Выбрать и закрыть</dd></div>
+          <div><dt><kbd class="mp-kbd">Tab</kbd><kbd class="mp-kbd">Shift+Tab</kbd></dt><dd>Соседняя вкладка</dd></div>
+          <div><dt><kbd class="mp-kbd">←</kbd><kbd class="mp-kbd">→</kbd></dt><dd>Уровень рассуждения</dd></div>
+          <div><dt><kbd class="mp-kbd">Ctrl+T</kbd></dt><dd>Следующий уровень</dd></div>
+          <div><dt><kbd class="mp-kbd">Ctrl+D</kbd></dt><dd>В избранное или убрать</dd></div>
+          <div><dt><kbd class="mp-kbd">Esc</kbd></dt><dd>Сбросить поиск, закрыть</dd></div>
+        </dl>
+        <p class="panel-note">Стрелки ← → меняют уровень, пока поиск пуст. Chrome и Edge не отдают странице <code>Ctrl+T</code>; в MultiTool сочетание работает.</p>
+      </section>
+
+      <div class="panel-foot">
+        <div class="seg" role="group" aria-label="Тема">
+          <button type="button" class="seg-btn" data-theme-btn="dark">Тёмная</button>
+          <button type="button" class="seg-btn" data-theme-btn="light">Светлая</button>
+        </div>
+        <button type="button" class="panel-reset" id="reset">Сбросить</button>
+      </div>
+    </aside>
+  </div>
+</body>
+</html>

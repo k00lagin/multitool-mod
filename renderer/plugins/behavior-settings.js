@@ -175,6 +175,21 @@ export function createMeetingsBehaviorSettingsSection() {
   });
 }
 
+export function createModelPickerBehaviorSettingsSection() {
+  return createBehaviorToggle({
+    id: "model-picker-behavior",
+    group: "behavior",
+    key: "modelPicker",
+    defaultEnabled: true,
+    heading: { ru: "Выбор модели", en: "Model picker" },
+    title: { ru: "Новый пикер моделей", en: "New model picker" },
+    description: {
+      ru: "Заменяет выбор модели в поле ввода: вкладки провайдеров и «Избранное», поиск, ползунок уровня рассуждения. <code>Ctrl+M</code> открывает пикер, <code>Ctrl+1…9, 0</code> выбирают модель из списка, <code>Ctrl+T</code> меняет уровень рассуждения.",
+      en: "Replaces the composer model selector with provider and Favorites tabs, search, and a reasoning level slider. <code>Ctrl+M</code> opens the picker, <code>Ctrl+1…9, 0</code> pick a model from the list, <code>Ctrl+T</code> changes the reasoning level."
+    }
+  });
+}
+
 export function createDevtoolsSettingsSection() {
   return createBehaviorToggle({
     id: "devtools-settings",
