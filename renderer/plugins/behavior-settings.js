@@ -115,6 +115,21 @@ export function createSidebarBehaviorSettingsSection() {
   });
 }
 
+export function createQueuedMessagesBehaviorSettingsSection() {
+  return createBehaviorToggle({
+    id: "queued-messages-behavior",
+    group: "behavior",
+    key: "queuedMessagesInChat",
+    defaultEnabled: true,
+    heading: { ru: "Очередь сообщений", en: "Message queue" },
+    title: { ru: "Помещать запланированные сообщения в чат", en: "Place queued messages in chat" },
+    description: {
+      ru: "Показывает сообщения в очереди и запланированные сообщения прямо в ленте чата под ответом агента в стиле сообщений пользователя вместо панели над полем ввода.",
+      en: "Shows queued and scheduled messages directly inside the chat feed below the agent's response styled like user messages instead of the dock above the composer."
+    }
+  });
+}
+
 export function createContextTooltipBehaviorSettingsSection() {
   return createBehaviorToggle({
     id: "context-tooltip-behavior",

@@ -26,8 +26,26 @@ __subscribeMtmRightPanelToggleMount(__setMtmRightPanelToggleMount);
 const [__mtmUnifiedStore, __setMtmUnifiedStore] = createStore({
   sessions: {},
   terminalOwned: {},
-  openReq: {}
+  openReq: {},
+  closedHistory: {}
 });
+const __mtmUnifiedClosers = new Map();
+
+function __mtmPushClosedTab(key, entry) {
+  if (!key || !entry) return;
+  const cur = untrack(() => __mtmUnifiedStore.closedHistory[key] || []);
+  const next = [...cur.slice(-19), entry];
+  __setMtmUnifiedStore("closedHistory", key, next);
+}
+
+function __mtmPopClosedTab(key) {
+  if (!key) return null;
+  const cur = untrack(() => __mtmUnifiedStore.closedHistory[key] || []);
+  if (cur.length === 0) return null;
+  const last = cur[cur.length - 1];
+  __setMtmUnifiedStore("closedHistory", key, cur.slice(0, -1));
+  return last;
+}
 
 function __mtmGetUnifiedSession(key) {
   if (!key) return { order: [], active: null };
@@ -274,7 +292,39 @@ const __mtmSiteOf = (url) => {
 function __MtmUnifiedAddMenu(props) {
   const language = useLanguage();
   const ru = () => language.locale() === "ru";
-  const [open, setOpen] = createSignal(false);
+  const [localOpen, setLocalOpen] = createSignal(false);
+  const open = () => (props.open ? props.open() : localOpen());
+  const setOpen = (next) => {
+    if (props.onOpenChange) props.onOpenChange(next);
+    else setLocalOpen(next);
+  };
+  let closedBySelection = false;
+  const selectAndClose = (fn) => {
+    closedBySelection = true;
+    setOpen(false);
+    fn();
+  };
+
+  onMount(() => {
+    const onMenuKeyDown = (ev) => {
+      if (!open() || ev.repeat) return;
+      if (props.active && !props.active()) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const keyName = layoutAwareKey(ev);
+      const match = props.options().find(
+        (opt) =>
+          !opt.disabled &&
+          ((opt.code && opt.code === ev.code) || (opt.shortcut && opt.shortcut.toLowerCase() === keyName))
+      );
+      if (!match) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      selectAndClose(() => match.onSelect());
+    };
+    window.addEventListener("keydown", onMenuKeyDown, true);
+    onCleanup(() => window.removeEventListener("keydown", onMenuKeyDown, true));
+  });
 
   return createComponent(DropdownMenu, {
     placement: "bottom-start",
@@ -282,7 +332,13 @@ function __MtmUnifiedAddMenu(props) {
     get open() {
       return open();
     },
-    onOpenChange: setOpen,
+    onOpenChange: (next) => {
+      if (!next) setOpen(false);
+      else {
+        closedBySelection = false;
+        setOpen(true);
+      }
+    },
     get children() {
       return [
         createComponent(DropdownMenu.Trigger, {
@@ -308,6 +364,12 @@ function __MtmUnifiedAddMenu(props) {
           get children() {
             return createComponent(DropdownMenu.Content, {
               "class": "mtm-urp-add-menu",
+              onCloseAutoFocus: (ev) => {
+                if (closedBySelection) {
+                  closedBySelection = false;
+                  ev.preventDefault();
+                }
+              },
               get children() {
                 return createComponent(For, {
                   get each() {
@@ -323,8 +385,7 @@ function __MtmUnifiedAddMenu(props) {
                               "class": "mtm-urp-menu-item",
                               onClick: (ev) => {
                                 ev.preventDefault();
-                                setOpen(false);
-                                item.onSelect();
+                                selectAndClose(() => item.onSelect());
                               },
                               get children() {
                                 const labelSpan = document.createElement("span");
@@ -368,8 +429,7 @@ function __MtmUnifiedAddMenu(props) {
                                         createComponent(DropdownMenu.Item, {
                                           "class": "mtm-urp-menu-item",
                                           onSelect: () => {
-                                            setOpen(false);
-                                            sub.onSelect();
+                                            selectAndClose(() => sub.onSelect());
                                           },
                                           get children() {
                                             const subLabel = document.createElement("span");
@@ -400,8 +460,8 @@ function __MtmUnifiedAddMenu(props) {
                         return Boolean(item.disabled);
                       },
                       onSelect: () => {
-                        setOpen(false);
-                        if (!item.disabled) item.onSelect();
+                        if (!item.disabled) selectAndClose(() => item.onSelect());
+                        else setOpen(false);
                       },
                       get children() {
                         const labelSpan = document.createElement("span");
@@ -440,6 +500,7 @@ function __MtmUnifiedEmptyPicker(props) {
     const onKeyDown = (ev) => {
       if (!props.active()) return;
       if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.repeat) return;
+      if (document.querySelector(\`[role="dialog"], [role="alertdialog"], \${OPEN_OVERLAY}\`)) return;
       const target = ev.target;
       if (
         target instanceof HTMLElement &&
@@ -447,7 +508,12 @@ function __MtmUnifiedEmptyPicker(props) {
       ) {
         return;
       }
-      const match = props.options().find((opt) => !opt.disabled && opt.code && opt.code === ev.code);
+      const keyName = layoutAwareKey(ev);
+      const match = props.options().find(
+        (opt) =>
+          !opt.disabled &&
+          ((opt.code && opt.code === ev.code) || (opt.shortcut && opt.shortcut.toLowerCase() === keyName))
+      );
       if (!match) return;
       ev.preventDefault();
       ev.stopPropagation();
@@ -720,7 +786,9 @@ function __MtmUnifiedPanelBody(props) {
   const language = useLanguage();
   const platform = usePlatform();
   const memento = useMemento();
+  const chat = useChatPane();
   const ru = () => language.locale() === "ru";
+  const [addMenuOpen, setAddMenuOpen] = createSignal(false);
   const [browserNames, setBrowserNames] = __mtmUnifiedBrowserNames;
   const [defaultBrowser] = createResource(() => platform.defaultBrowserName?.().catch(() => void 0));
 
@@ -1138,6 +1206,17 @@ function __MtmUnifiedPanelBody(props) {
 
   const closeUnifiedTab = (tabId) => {
     const k = key();
+    if (tabId.startsWith("browser:")) {
+      const pid = tabId.slice(8);
+      const page = browserPages().find((p) => p.id === pid);
+      __mtmPushClosedTab(k, { kind: "browser", id: tabId, url: page?.url || "" });
+    } else if (tabId.startsWith("file://")) {
+      __mtmPushClosedTab(k, { kind: "file", id: tabId });
+    } else if (tabId.startsWith("terminal:")) {
+      __mtmPushClosedTab(k, { kind: "terminal", id: tabId });
+    } else if (tabId === "files" || tabId === "meetings" || tabId === "tasks" || tabId === "aside") {
+      __mtmPushClosedTab(k, { kind: tabId, id: tabId });
+    }
     __mtmRemoveUnifiedTab(k, tabId);
     if (tabId.startsWith("browser:")) {
       const pid = tabId.slice(8);
@@ -1154,6 +1233,237 @@ function __MtmUnifiedPanelBody(props) {
       void props.terminal?.close?.(ptyId);
     }
   };
+
+  const reopenLastClosedTab = () => {
+    const k = key();
+    const entry = __mtmPopClosedTab(k);
+    if (!entry) return false;
+    if (!props.open()) props.view?.()?.sidePanel?.open?.();
+    if (entry.kind === "browser") {
+      if (!browserAvailable()) return false;
+      pendingActivateBrowser = true;
+      if (entry.url && entry.url !== "about:blank") {
+        void props.browser.action({ type: "tabs.open", url: entry.url });
+      } else {
+        openBrowserTab();
+      }
+      return true;
+    }
+    if (entry.kind === "file" && isSessionMode() && props.selectFileTab) {
+      props.selectFileTab(entry.id);
+      return true;
+    }
+    if (entry.kind === "files" && isSessionMode()) {
+      openFilesExplorer();
+      return true;
+    }
+    if (entry.kind === "meetings" && meetingsAvailable()) {
+      openMeetingsTab();
+      return true;
+    }
+    if (entry.kind === "terminal" && isSessionMode() && props.terminal) {
+      openTerminalTab(false);
+      return true;
+    }
+    if (entry.kind === "tasks" && isSessionMode() && props.tasksEnabled?.()) {
+      openTasksTab();
+      return true;
+    }
+    if (entry.kind === "aside" && isSessionMode() && props.asideEnabled?.()) {
+      openAsideTab();
+      return true;
+    }
+    return false;
+  };
+
+  const cycleUnifiedTab = (delta) => {
+    const list = order();
+    if (list.length < 2) return false;
+    const cur = activeTabId();
+    const idx = list.indexOf(cur);
+    const nextIdx = idx === -1 ? 0 : (idx + delta + list.length) % list.length;
+    selectUnifiedTab(list[nextIdx]);
+    return true;
+  };
+
+  const closeActiveUnifiedTab = () => {
+    const active = activeTabId();
+    if (active) {
+      closeUnifiedTab(active);
+      return true;
+    }
+    if (props.open()) {
+      props.onClosePanel?.();
+      return true;
+    }
+    return false;
+  };
+
+  createEffect(() => {
+    const k = key();
+    if (!k) return;
+    __mtmUnifiedClosers.set(k, closeActiveUnifiedTab);
+    onCleanup(() => {
+      if (__mtmUnifiedClosers.get(k) === closeActiveUnifiedTab) {
+        __mtmUnifiedClosers.delete(k);
+      }
+    });
+  });
+
+  createEffect(() => {
+    if (!props.open() || !chat.active()) setAddMenuOpen(false);
+  });
+
+  onMount(() => {
+    const onUnifiedKeyDown = (event) => {
+      if (!__mtmUnifiedRightPanel() || !chat.active() || event.repeat) return;
+
+      const isMac = platform.os === "macos";
+      const mod = isMac ? event.metaKey : event.ctrlKey;
+      const keyName = layoutAwareKey(event);
+
+      // Ctrl+T / Cmd+T -> open (or toggle) the "+" menu in the right panel
+      if (mod && !event.shiftKey && !event.altKey && keyName === "t") {
+        if (addMenuOpen()) {
+          setAddMenuOpen(false);
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+        if (document.querySelector(\`[role="dialog"], [role="alertdialog"], \${OPEN_OVERLAY}\`)) return;
+        if (!props.open()) {
+          props.view?.()?.sidePanel?.open?.();
+          requestAnimationFrame(() => {
+            window.focus?.();
+            setAddMenuOpen(true);
+          });
+        } else {
+          window.focus?.();
+          setAddMenuOpen(true);
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+
+      if (document.querySelector(\`[role="dialog"], [role="alertdialog"], \${OPEN_OVERLAY}\`)) return;
+
+      // Ctrl+Tab / Ctrl+Shift+Tab (standard on Windows, Linux, and macOS)
+      if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "Tab") {
+        if (!props.open() || order().length < 2) return;
+        if (cycleUnifiedTab(event.shiftKey ? -1 : 1)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+
+      // Ctrl+PageDown / Ctrl+PageUp -> next / previous unified tab
+      if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && (event.key === "PageDown" || event.key === "PageUp")) {
+        if (!props.open() || order().length < 2) return;
+        if (cycleUnifiedTab(event.key === "PageDown" ? 1 : -1)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+
+      // Ctrl+Shift+T / Cmd+Shift+T -> reopen last closed tab
+      if (mod && event.shiftKey && !event.altKey && keyName === "t") {
+        if (reopenLastClosedTab()) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+
+      if (!mod || event.shiftKey || event.altKey) return;
+      if (!props.open()) return;
+
+      // Ctrl+W / Cmd+W -> close active tab of ANY type (or close empty panel)
+      if (keyName === "w") {
+        if (closeActiveUnifiedTab()) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+
+      // Ctrl+1..9 / Cmd+1..9 -> jump to tab by index (9 = last tab)
+      if (/^Digit[1-9]$/.test(event.code)) {
+        const list = order();
+        if (list.length === 0) return;
+        const num = Number(event.code.slice(5));
+        const target = num === 9 ? list[list.length - 1] : list[num - 1];
+        if (target) {
+          selectUnifiedTab(target);
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+
+      // Ctrl+R / Cmd+R -> refresh active tab content instead of reloading whole app
+      if (keyName === "r") {
+        const active = activeTabId();
+        if (active?.startsWith("browser:")) {
+          const pid = active.slice(8);
+          void props.browser?.action?.({ type: "reload", tabID: pid });
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+        if (active === "files" && props.refreshFilesTree) {
+          props.refreshFilesTree();
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+        if (active?.startsWith("file://") && props.refreshFileTab) {
+          props.refreshFileTab(active);
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+        if (active === "meetings" && meetingsAvailable()) {
+          void memento.refreshLibrary?.();
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+        return;
+      }
+
+      // Ctrl+L / Cmd+L -> focus address/search bar of active tab
+      if (keyName === "l") {
+        const active = activeTabId();
+        if (active?.startsWith("browser:")) {
+          const address = document.getElementById("multitool-browser-address");
+          if (address) {
+            address.focus();
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+          return;
+        }
+        if (active === "files" || active === "meetings") {
+          const searchInput = root.querySelector(
+            '.mtm-urp-body input:not([type="file"]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"])'
+          );
+          if (searchInput instanceof HTMLElement && searchInput.offsetParent !== null) {
+            searchInput.focus();
+            if ("select" in searchInput && typeof searchInput.select === "function") searchInput.select();
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+          return;
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onUnifiedKeyDown, true);
+    onCleanup(() => window.removeEventListener("keydown", onUnifiedKeyDown, true));
+  });
 
   const closeOtherTabs = (keepId) => {
     const allIds = [...order()];
@@ -1518,7 +1828,16 @@ function __MtmUnifiedPanelBody(props) {
 
           const actions = document.createElement("div");
           actions.className = "flex min-w-fit flex-1 items-center gap-0.5 self-stretch pl-1 pr-1.5";
-          insert(actions, createComponent(__MtmUnifiedAddMenu, { options: menuOptions }), null);
+          insert(
+            actions,
+            createComponent(__MtmUnifiedAddMenu, {
+              options: menuOptions,
+              open: addMenuOpen,
+              active: () => Boolean(props.open()) && Boolean(chat.active()),
+              onOpenChange: setAddMenuOpen
+            }),
+            null
+          );
 
           const spacer = document.createElement("div");
           spacer.className = "flex-1";
@@ -1615,7 +1934,7 @@ function __MtmUnifiedPanelBody(props) {
       get children() {
         return createComponent(__MtmUnifiedEmptyPicker, {
           options: emptyOptions,
-          active: () => Boolean(props.open()) && (order().length === 0 || !activeTabId())
+          active: () => Boolean(props.open()) && Boolean(chat.active()) && (order().length === 0 || !activeTabId())
         });
       }
     }),
@@ -1883,7 +2202,9 @@ if (typeof window !== "undefined") {
     isEnabled: __mtmUnifiedRightPanel,
     Toggle: __MtmUnifiedPanelToggle,
     Body: __MtmUnifiedPanelBody,
-    isTerminalClaimed: __mtmIsTerminalClaimed
+    isTerminalClaimed: __mtmIsTerminalClaimed,
+    hasActiveTab: (key) => Boolean(__mtmGetUnifiedSession(key).active),
+    closeActiveTab: (key) => Boolean(__mtmUnifiedClosers.get(key)?.())
   };
 }
 `;
@@ -2018,6 +2339,14 @@ function patchPanelSizingChunk(code) {
   }
 
   const edits = [
+    [
+      "browser onShortcut & onKeyDown delegate to unified right panel",
+      /if \(mod && !event\.shift && !event\.alt && shortcut\(layoutAwareKey\(event\)\)\) return;([\s\S]*?)const onKeyDown = \(event\) => \{\r?\n    if \(!view\(\)\.browserPanel\.opened\(\) \|\| !owner2\(\) \|\| !chat\.active\(\)\) return;/,
+      (_m, middle) =>
+        `if (!window.__mtmUnifiedPanel?.isEnabled?.() && mod && !event.shift && !event.alt && shortcut(layoutAwareKey(event))) return;${middle}const onKeyDown = (event) => {
+    if (window.__mtmUnifiedPanel?.isEnabled?.()) return;
+    if (!view().browserPanel.opened() || !owner2() || !chat.active()) return;`
+    ],
     [
       "browser.close unified guard",
       /function close\(id\) \{\r?\n    if \(\(store\.state\?\.tabs\.length \?\? 0\) <= 1\) view\(\)\.browserPanel\.close\(\);\r?\n    return action\(\{ type: "tabs\.close", tabID: id \}\);\r?\n  \}/,
@@ -2178,6 +2507,13 @@ function patchSessionChunk(code) {
             openFilePicker: () => {
               ${openFilePickerCode}
             },
+            refreshFilesTree: () => {
+              void file2.tree.refresh("");
+            },
+            refreshFileTab: (tab) => {
+              const target = file2.pathFromTab(tab);
+              if (target) void file2.load(target, { force: true });
+            },
             openFileMenu: (tab, event) => {
               const target = file2.pathFromTab(tab);
               if (!target) return;
@@ -2277,6 +2613,40 @@ function patchSessionChunk(code) {
                   return active;
                 },
                 keyed: true,`
+    ],
+    [
+      "useSessionCommands destructure sessionKey from useSessionLayout",
+      /const terminal = useTerminal\(\);\r?\n  const navigate = useNavigate\(\);\r?\n  const \{\r?\n    params,\r?\n    tabs,\r?\n    view\r?\n  \} = useSessionLayout\(\);/,
+      () => `const terminal = useTerminal();
+  const navigate = useNavigate();
+  const {
+    params,
+    sessionKey,
+    tabs,
+    view
+  } = useSessionLayout();`
+    ],
+    [
+      "Session command palette tab.close unified support",
+      /const closeTab = \(\) => \{\r?\n    const tab = closableTab\(\);\r?\n    if \(!tab\) return;\r?\n    tabs\(\)\.close\(tab\);\r?\n  \};/,
+      () => `const closeTab = () => {
+    if (window.__mtmUnifiedPanel?.isEnabled?.()) {
+      if (view().sidePanel.opened()) window.__mtmUnifiedPanel.closeActiveTab(sessionKey());
+      return;
+    }
+    const tab = closableTab();
+    if (!tab) return;
+    tabs().close(tab);
+  };`
+    ],
+    [
+      "Session command palette tab.close disabled guard for unified mode",
+      /id: "tab\.close",\r?\n    telemetry: "file\.tab\.close",\r?\n    title: language\.t\("command\.tab\.close"\),\r?\n    keybind: "mod\+w",\r?\n    disabled: !closableTab\(\),/,
+      () => `id: "tab.close",
+    telemetry: "file.tab.close",
+    title: language.t("command.tab.close"),
+    keybind: "mod+w",
+    disabled: window.__mtmUnifiedPanel?.isEnabled?.() ? !(view().sidePanel.opened() && window.__mtmUnifiedPanel.hasActiveTab(sessionKey())) : !closableTab(),`
     ]
   ];
 
