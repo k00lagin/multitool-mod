@@ -259,8 +259,8 @@ const __mtmUnifiedBrowserNames = createStore({});
 const __mtmBrowserTabTitle = (page, ru) =>
   !page?.title || page.title === "about:blank" || page.url === "about:blank"
     ? ru
-      ? "Новая вкладка"
-      : "New tab"
+      ? "Браузер"
+      : "Browser"
     : page.title;
 const __mtmSiteOf = (url) => {
   try {
@@ -2033,6 +2033,11 @@ function patchPanelSizingChunk(code) {
     if (state.tabs.length > 0) return;
     if (inherited) input.close();
     else void input.browser.open();`
+    ],
+    [
+      "blank browser tab title",
+      /const tabTitle = \(page, ru\) => !page\.title \|\| page\.title === "about:blank" \|\| page\.url === "about:blank" \? ru \? "Новая вкладка" : "New tab" : page\.title;/,
+      () => `const tabTitle = (page, ru) => !page.title || page.title === "about:blank" || page.url === "about:blank" ? ru ? "Браузер" : "Browser" : page.title;`
     ],
     [
       "expose panel primitives for unified right panel",
