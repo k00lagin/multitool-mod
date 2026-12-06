@@ -1,12 +1,15 @@
 /**
  * "Unified window titlebar" appearance mode:
- * - Moves the chat title and right-side header buttons (Files/Browser panel
- *   toggles, partner/Telegram badges, meeting actions) into the desktop window
- *   titlebar strip.
+ * - Moves the chat title, right-side header buttons (Files/Browser panel
+ *   toggles, partner/Telegram badges, meeting actions), and docked right side
+ *   panel top bar (built-in Browser and Files viewer tabs & actions) into the
+ *   desktop window titlebar strip.
  * - Removes the rounded top-left corner and paints the client-side section of
  *   the window titlebar with the same background as the main client area.
+ * - Extends the sidebar divider (border, hover/drag highlight, and resize drag
+ *   handle) through the window titlebar so it divides the entire window height.
  * - Preserves SolidJS reactivity, portals (`chatMount`), window dragging,
- *   docked right side panel tabs, and Split View compatibility.
+ *   expanded side panel mode, and Split View compatibility.
  */
 
 export function initUnifiedTitlebar() {
@@ -20,18 +23,23 @@ export function initUnifiedTitlebar() {
   let unifiedBar = null;
   let unifiedContent = null;
   let unifiedSpacer = null;
+  let sidebarResizeEdge = null;
 
   let originalHeader = null;
   let movedLeftCol = null;
   let movedCenterCol = null;
   let movedRightCol = null;
+  let movedSidePanelTopWrap = null;
+  let movedSidePanelEdge = null;
 
   let observedWindowArea = null;
   let observedMainShell = null;
+  let observedSidePanelTop = null;
   let observedResizeTargets = new Set();
 
   const areaObserver = new MutationObserver(() => syncGeometry());
   const shellObserver = new MutationObserver(() => syncGeometry());
+  const sidePanelTopObserver = new MutationObserver(() => syncGeometry());
   const resizeObserver =
     typeof ResizeObserver === "function" ? new ResizeObserver(() => syncGeometry()) : null;
 
@@ -52,6 +60,12 @@ export function initUnifiedTitlebar() {
       if (!observedResizeTargets.has(el)) resizeObserver.observe(el);
     }
     observedResizeTargets = nextSet;
+  }
+
+  function notifyLayoutResize() {
+    requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
   }
 
   function findDomParts() {
@@ -93,14 +107,22 @@ export function initUnifiedTitlebar() {
     const leftCol = findCol("#opencode-titlebar-left");
     const centerCol = findCol("#opencode-titlebar-session");
     const rightCol = findCol("#opencode-titlebar-right");
+    const sidePanelTopWrap = findCol("#opencode-side-panel-top");
+    const sidePanelEdge = header.querySelector(':scope > [data-slot="side-panel-edge"]');
     if (!centerCol || !rightCol) return null;
 
-    return { leftCol, centerCol, rightCol };
+    return { leftCol, centerCol, rightCol, sidePanelTopWrap, sidePanelEdge };
   }
 
   function restoreMovedColumns() {
     const header = originalHeader && originalHeader.isConnected ? originalHeader : null;
-    const cols = [movedLeftCol, movedCenterCol, movedRightCol];
+    const cols = [
+      movedSidePanelTopWrap,
+      movedSidePanelEdge,
+      movedLeftCol,
+      movedCenterCol,
+      movedRightCol
+    ];
 
     for (const col of cols) {
       if (!col) continue;
@@ -115,10 +137,21 @@ export function initUnifiedTitlebar() {
       originalHeader.removeAttribute("data-mtm-side-panel-docked");
     }
 
+    if (unifiedBar) {
+      unifiedBar.style.setProperty("--session-side-panel", "0px");
+      unifiedBar.removeAttribute("data-mtm-side-panel-docked");
+      unifiedBar.removeAttribute("data-side-panel-expanded");
+      unifiedBar.removeAttribute("data-side-panel-resizing");
+      unifiedBar.removeAttribute("data-side-panel-edge");
+    }
+
     originalHeader = null;
     movedLeftCol = null;
     movedCenterCol = null;
     movedRightCol = null;
+    movedSidePanelTopWrap = null;
+    movedSidePanelEdge = null;
+    observedSidePanelTop = setObservedTarget(sidePanelTopObserver, observedSidePanelTop, null);
   }
 
   function clearSidePanelState() {
@@ -134,6 +167,11 @@ export function initUnifiedTitlebar() {
     restoreMovedColumns();
     clearSidePanelState();
 
+    if (sidebarResizeEdge) {
+      sidebarResizeEdge.remove();
+      sidebarResizeEdge = null;
+    }
+
     if (unifiedBar) {
       unifiedBar.remove();
       unifiedBar = null;
@@ -147,11 +185,57 @@ export function initUnifiedTitlebar() {
 
     observedWindowArea = setObservedTarget(areaObserver, observedWindowArea, null);
     observedMainShell = setObservedTarget(shellObserver, observedMainShell, null);
+    observedSidePanelTop = setObservedTarget(sidePanelTopObserver, observedSidePanelTop, null);
     syncResizeTargets([]);
+  }
+
+  function forwardSidebarResizeMouseDown(ev) {
+    if (ev.button !== 0) return;
+    const handle = document.querySelector(
+      '[data-component="sidebar-resize"] [data-component="resize-handle"]'
+    );
+    if (!handle) return;
+
+    ev.preventDefault();
+    ev.stopPropagation();
+
+    handle.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        button: ev.button,
+        buttons: ev.buttons || 1,
+        clientX: ev.clientX,
+        clientY: ev.clientY,
+        screenX: ev.screenX,
+        screenY: ev.screenY
+      })
+    );
+  }
+
+  function ensureSidebarResizeEdge(strip) {
+    if (sidebarResizeEdge && sidebarResizeEdge.isConnected && sidebarResizeEdge.parentElement === strip) {
+      return sidebarResizeEdge;
+    }
+
+    if (sidebarResizeEdge && sidebarResizeEdge.isConnected) {
+      sidebarResizeEdge.remove();
+    }
+
+    sidebarResizeEdge = document.createElement("div");
+    sidebarResizeEdge.className = "mtm-sidebar-resize-edge";
+    sidebarResizeEdge.setAttribute("data-mtm-sidebar-resize-edge", "true");
+    sidebarResizeEdge.setAttribute("data-titlebar-no-drag", "");
+    sidebarResizeEdge.setAttribute("aria-hidden", "true");
+    sidebarResizeEdge.addEventListener("mousedown", forwardSidebarResizeMouseDown);
+    strip.appendChild(sidebarResizeEdge);
+    return sidebarResizeEdge;
   }
 
   function ensureUnifiedBar(strip) {
     if (unifiedBar && unifiedBar.isConnected && unifiedBar.parentElement === strip) {
+      ensureSidebarResizeEdge(strip);
       return unifiedBar;
     }
 
@@ -173,17 +257,20 @@ export function initUnifiedTitlebar() {
     unifiedContent.appendChild(unifiedSpacer);
     unifiedBar.appendChild(unifiedContent);
     strip.appendChild(unifiedBar);
+    ensureSidebarResizeEdge(strip);
     return unifiedBar;
   }
 
   function mountHeaderColumns(header) {
-    if (!header || !unifiedContent || !unifiedSpacer) return;
+    if (!header || !unifiedBar || !unifiedContent || !unifiedSpacer) return;
 
     // Already mounted for this exact header
     if (
       originalHeader === header &&
       movedCenterCol?.parentElement === unifiedContent &&
-      movedRightCol?.parentElement === unifiedContent
+      movedRightCol?.parentElement === unifiedContent &&
+      (!movedSidePanelTopWrap || movedSidePanelTopWrap.parentElement === unifiedBar) &&
+      (!movedSidePanelEdge || movedSidePanelEdge.parentElement === unifiedBar)
     ) {
       header.setAttribute("data-mtm-unified-collapsed", "true");
       return;
@@ -201,6 +288,8 @@ export function initUnifiedTitlebar() {
     movedLeftCol = cols.leftCol;
     movedCenterCol = cols.centerCol;
     movedRightCol = cols.rightCol;
+    movedSidePanelTopWrap = cols.sidePanelTopWrap;
+    movedSidePanelEdge = cols.sidePanelEdge;
 
     if (movedLeftCol) {
       movedLeftCol.setAttribute("data-mtm-unified-part", "left");
@@ -212,6 +301,16 @@ export function initUnifiedTitlebar() {
 
     movedRightCol.setAttribute("data-mtm-unified-part", "right");
     unifiedContent.appendChild(movedRightCol);
+
+    if (movedSidePanelTopWrap) {
+      movedSidePanelTopWrap.setAttribute("data-mtm-unified-part", "side-panel-top");
+      unifiedBar.appendChild(movedSidePanelTopWrap);
+    }
+
+    if (movedSidePanelEdge) {
+      movedSidePanelEdge.setAttribute("data-mtm-unified-part", "side-panel-edge");
+      unifiedBar.appendChild(movedSidePanelEdge);
+    }
 
     header.setAttribute("data-mtm-unified-collapsed", "true");
   }
@@ -234,6 +333,12 @@ export function initUnifiedTitlebar() {
     unifiedBar.toggleAttribute("data-sizing", sizing);
     unifiedBar.style.setProperty("--mtm-unified-left", areaLeft);
 
+    if (sidebarResizeEdge) {
+      sidebarResizeEdge.toggleAttribute("data-sidebar", sidebarOpen);
+      sidebarResizeEdge.toggleAttribute("data-sizing", sizing);
+      sidebarResizeEdge.style.setProperty("--mtm-unified-left", areaLeft);
+    }
+
     if (sidebarOpen) {
       unifiedBar.style.setProperty("--mtm-unified-inset-left", "0px");
     } else {
@@ -255,20 +360,32 @@ export function initUnifiedTitlebar() {
         : 0;
     unifiedBar.style.setProperty("--mtm-unified-right-extra", `${extraRight}px`);
 
-    // 3) Sync docked right side panel top bar visibility & files-panel offset
-    if (mainShell && header) {
-      const sidePanelTop = header.querySelector("#opencode-side-panel-top");
-      const sidePanelWidth =
-        Number.parseFloat(mainShell.style.getPropertyValue("--session-side-panel") || "0") || 0;
+    // 3) Sync docked right side panel (Browser / Files viewer) state & width into the titlebar
+    if (mainShell) {
+      const sidePanelTop =
+        movedSidePanelTopWrap?.querySelector("#opencode-side-panel-top") ||
+        header?.querySelector("#opencode-side-panel-top") ||
+        null;
+      observedSidePanelTop = setObservedTarget(sidePanelTopObserver, observedSidePanelTop, sidePanelTop, {
+        childList: true
+      });
+
+      const rawSidePanelWidth = mainShell.style.getPropertyValue("--session-side-panel")?.trim() || "0px";
+      const sidePanelWidth = Number.parseFloat(rawSidePanelWidth) || 0;
       const sidePanelExpanded = mainShell.hasAttribute("data-side-panel-expanded");
-      const sidePanelDocked = Boolean(
-        !splitOpen &&
-          sidePanelTop &&
-          sidePanelTop.childElementCount > 0 &&
-          (sidePanelWidth > 0 || sidePanelExpanded)
-      );
+      const sidePanelResizing = mainShell.hasAttribute("data-side-panel-resizing");
+      const sidePanelEdgeHover = mainShell.hasAttribute("data-side-panel-edge");
+      const sidePanelHasContent = Boolean(!splitOpen && sidePanelTop && sidePanelTop.childElementCount > 0);
+      const sidePanelDocked = Boolean(sidePanelHasContent && (sidePanelWidth > 0 || sidePanelExpanded));
+
+      unifiedBar.style.setProperty("--session-side-panel", sidePanelDocked ? rawSidePanelWidth : "0px");
+      unifiedBar.toggleAttribute("data-mtm-side-panel-docked", sidePanelDocked);
+      unifiedBar.toggleAttribute("data-side-panel-expanded", sidePanelHasContent && sidePanelExpanded);
+      unifiedBar.toggleAttribute("data-side-panel-resizing", sidePanelResizing);
+      unifiedBar.toggleAttribute("data-side-panel-edge", sidePanelDocked && sidePanelEdgeHover);
+
       mainShell.toggleAttribute("data-mtm-side-panel-docked", sidePanelDocked);
-      header.toggleAttribute("data-mtm-side-panel-docked", sidePanelDocked);
+      if (header) header.toggleAttribute("data-mtm-side-panel-docked", sidePanelDocked);
     }
   }
 
@@ -312,7 +429,12 @@ export function initUnifiedTitlebar() {
     });
     observedMainShell = setObservedTarget(shellObserver, observedMainShell, mainShell, {
       attributes: true,
-      attributeFilter: ["style", "data-side-panel-expanded"]
+      attributeFilter: [
+        "style",
+        "data-side-panel-expanded",
+        "data-side-panel-resizing",
+        "data-side-panel-edge"
+      ]
     });
     syncResizeTargets([strip, controls, brandBlock, titlebarSlot]);
 
@@ -333,6 +455,7 @@ export function initUnifiedTitlebar() {
     }
     enabled = val;
     syncDom();
+    notifyLayoutResize();
   }
 
   syncDom();

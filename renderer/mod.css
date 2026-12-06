@@ -1277,7 +1277,7 @@ html[data-mtm-header-wordmark="true"] [data-component="window-strip"] [data-comp
   min-width: 268px;
 }
 
-/* Unified window titlebar mode: merges chat title and right header actions into the window strip */
+/* Unified window titlebar mode: merges chat title, right header actions, and side panel tabs into the window strip */
 html[data-mtm-unified-titlebar="true"] [data-slot="window-area"] {
   border-top-width: 0 !important;
   border-top-left-radius: 0 !important;
@@ -1293,6 +1293,10 @@ html[data-mtm-unified-titlebar="true"] [data-mtm-unified-brand="true"] {
 }
 
 .mtm-unified-bar {
+  --mtm-controls-right: calc(
+    100vw - (env(titlebar-area-x, 0px) + env(titlebar-area-width, calc(100vw - 138px))) +
+      var(--mtm-unified-right-extra, 0px) + 4px
+  );
   position: absolute;
   top: 0;
   bottom: 0;
@@ -1318,6 +1322,84 @@ html[data-mtm-unified-titlebar="true"] [data-mtm-unified-brand="true"] {
   }
 }
 
+/* Extend the interactive sidebar divider through the window titlebar so it divides the entire window */
+.mtm-sidebar-resize-edge {
+  display: none;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--mtm-unified-left, 0px);
+  width: 8px;
+  transform: translateX(-50%);
+  z-index: 48;
+  cursor: col-resize;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  transition: left 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mtm-sidebar-resize-edge[data-sidebar] {
+  display: block;
+}
+
+.mtm-sidebar-resize-edge[data-sizing] {
+  transition: none;
+}
+
+.mtm-sidebar-resize-edge::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--deslop-blue);
+  opacity: 0;
+  transition: opacity 150ms ease;
+  pointer-events: none;
+}
+
+@media (max-width: 1023px) {
+  .mtm-sidebar-resize-edge {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mtm-sidebar-resize-edge {
+    transition: none;
+  }
+}
+
+/* Synchronize hover & drag highlight between the titlebar and body segments of the sidebar divider */
+html[data-mtm-unified-titlebar="true"]:has(
+  .mtm-sidebar-resize-edge:hover,
+  [data-component="sidebar-resize"] [data-component="resize-handle"]:hover
+) .mtm-sidebar-resize-edge::after,
+html[data-mtm-unified-titlebar="true"]:has(
+  .mtm-sidebar-resize-edge:hover,
+  [data-component="sidebar-resize"] [data-component="resize-handle"]:hover
+) [data-component="sidebar-resize"] [data-component="resize-handle"]::after {
+  opacity: 1;
+  transition: opacity 300ms ease 150ms;
+}
+
+html[data-mtm-unified-titlebar="true"]:has(
+  .mtm-sidebar-resize-edge:active,
+  .mtm-sidebar-resize-edge[data-sizing],
+  [data-component="sidebar-resize"] [data-component="resize-handle"]:active,
+  [data-component="sidebar-resize"][data-sizing]
+) .mtm-sidebar-resize-edge::after,
+html[data-mtm-unified-titlebar="true"]:has(
+  .mtm-sidebar-resize-edge:active,
+  .mtm-sidebar-resize-edge[data-sizing],
+  [data-component="sidebar-resize"] [data-component="resize-handle"]:active,
+  [data-component="sidebar-resize"][data-sizing]
+) [data-component="sidebar-resize"] [data-component="resize-handle"]::after {
+  opacity: 1;
+  transition: none;
+}
+
 .mtm-unified-content {
   position: relative;
   width: 100%;
@@ -1327,10 +1409,23 @@ html[data-mtm-unified-titlebar="true"] [data-mtm-unified-brand="true"] {
   min-width: 0;
   box-sizing: border-box;
   padding-left: calc(var(--mtm-unified-inset-left, 0px) + 6px);
-  padding-right: calc(
-    100vw - (env(titlebar-area-x, 0px) + env(titlebar-area-width, calc(100vw - 138px))) +
-      var(--mtm-unified-right-extra, 0px) + 4px
-  );
+  padding-right: var(--mtm-controls-right);
+  transition: padding-right 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mtm-unified-bar[data-mtm-side-panel-docked] .mtm-unified-content {
+  padding-right: calc(var(--session-side-panel, 0px) + 6px);
+}
+
+.mtm-unified-bar[data-side-panel-resizing] .mtm-unified-content,
+.mtm-unified-bar[data-sizing] .mtm-unified-content {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mtm-unified-content {
+    transition: none;
+  }
 }
 
 .mtm-unified-bar[data-sidebar] .mtm-unified-content {
@@ -1400,36 +1495,200 @@ html[data-mtm-unified-titlebar="true"] [data-mtm-unified-brand="true"] {
   app-region: no-drag;
 }
 
-/* Collapse the stock chat header once its controls are moved to the window strip */
+/* Keep all interactive controls inside the unified titlebar clickable and hoverable */
+.mtm-unified-bar button,
+.mtm-unified-bar a,
+.mtm-unified-bar input,
+.mtm-unified-bar [role="button"],
+.mtm-unified-bar [role="tab"],
+.mtm-unified-bar [data-titlebar-no-drag] {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* Docked right side panel tabs & actions (built-in Browser + Files viewer) inside the window titlebar */
+.mtm-unified-bar > [data-mtm-unified-part="side-panel-top"] {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  height: 100%;
+  box-sizing: border-box;
+  z-index: 20;
+}
+
+.mtm-unified-bar:not([data-mtm-side-panel-docked]) > [data-mtm-unified-part="side-panel-top"] {
+  pointer-events: none;
+}
+
+.mtm-unified-bar[data-side-panel-expanded] > [data-mtm-unified-part="side-panel-top"] {
+  background-color: var(--background-base);
+}
+
+.mtm-unified-bar[data-sidebar][data-side-panel-expanded] > [data-mtm-unified-part="side-panel-top"] {
+  padding-left: 0;
+}
+
+.mtm-unified-bar:not([data-sidebar])[data-side-panel-expanded] > [data-mtm-unified-part="side-panel-top"] {
+  padding-left: calc(var(--mtm-unified-inset-left, 0px) + 6px);
+}
+
+.mtm-unified-bar > [data-mtm-unified-part="side-panel-top"] #opencode-side-panel-top {
+  height: 100%;
+  box-sizing: border-box;
+  background-color: var(--background-base);
+  padding-right: var(--mtm-controls-right);
+}
+
+.mtm-unified-bar[data-side-panel-expanded] > [data-mtm-unified-part="side-panel-top"] #opencode-side-panel-top {
+  border-left-color: transparent;
+}
+
+.mtm-unified-bar > [data-mtm-unified-part="side-panel-edge"] {
+  top: 0;
+  height: calc(100% + 1px);
+  z-index: 30;
+}
+
+.mtm-unified-bar[data-side-panel-expanded] > [data-mtm-unified-part="side-panel-edge"] {
+  display: none;
+}
+
+/* Compact tabs, icons, typography & action buttons inside the titlebar side panel strip */
+.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"][data-variant="normal"][data-orientation="horizontal"] {
+  --tabs-bar-height: 40px;
+  --tabs-compact-pill-height: 26px;
+  --tabs-compact-pill-radius: 8px;
+  --tabs-compact-pill-padding-x: 7px;
+  background-color: transparent;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky {
+  height: 100%;
+  min-height: 0;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky::after {
+  display: none;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] {
+  height: 100%;
+  align-items: center;
+  gap: 3px;
+  padding: 0 0 0 6px;
+  background-color: transparent;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] > [data-slot="tabs-trigger-wrapper"] {
+  height: 26px;
+  border-radius: 8px;
+  padding-inline: 8px;
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] > [data-slot="tabs-trigger-wrapper"] [data-slot="tabs-trigger"] {
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] {
+  width: auto;
+  min-width: 72px;
+  max-width: 152px;
+  height: 26px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip][data-file-tab] {
+  max-width: 172px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] [data-slot="tabs-trigger-wrapper"] {
+  --tab-close: 4px;
+  height: 26px;
+  border-radius: 8px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] [data-slot="tabs-trigger-wrapper"]:is(:hover, :focus-within, :has([data-selected])),
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip][data-menu-open] [data-slot="tabs-trigger-wrapper"] {
+  --tab-close: 22px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] [data-slot="tabs-trigger"] > div {
+  gap: 5px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] [data-tab-label] {
+  font-size: 12.5px;
+  padding-right: 30px;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 8px - var(--tab-close)), transparent calc(100% - var(--tab-close)));
+  mask-image: linear-gradient(to right, #000 calc(100% - 8px - var(--tab-close)), transparent calc(100% - var(--tab-close)));
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] [data-slot="tabs-trigger"] :is(img, [data-component="icon"], [data-component="file-icon"], svg) {
+  width: 14px;
+  height: 14px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] [data-slot="tabs-trigger-close-button"] {
+  right: 4px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] [data-slot="tabs-trigger-close-button"] button {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  border-radius: 5px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] [data-slot="tabs-trigger-close-button"] [data-component="icon"] {
+  width: 12px;
+  height: 12px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] input[type="text"] {
+  font-size: 12.5px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] > div > div:has(> input[type="text"]) {
+  left: 24px;
+  right: 24px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky > div:last-child {
+  padding-right: 4px;
+  gap: 2px;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky > div:last-child > :not(.flex-1) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky > div:last-child button {
+  --button-height: 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+/* Hide redundant side-panel close button in unified titlebar (panel can be closed via its toggle button) */
+.mtm-unified-bar #opencode-side-panel-top button[data-telemetry-action="browser.panel.close"],
+.mtm-unified-bar #opencode-side-panel-top button[data-telemetry-action="file.panel.close"],
+.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky > div:last-child > :has(button[data-telemetry-action="browser.panel.close"]),
+.mtm-unified-bar #opencode-side-panel-top [data-component="tabs"] > div.sticky > div:last-child > :has(button[data-telemetry-action="file.panel.close"]) {
+  display: none !important;
+}
+
+/* Collapse the stock chat header once its controls and side panel bar are moved to the window strip */
 html[data-mtm-unified-titlebar="true"] [data-split-main] > header[data-mtm-unified-collapsed="true"] {
   height: 0 !important;
   min-height: 0 !important;
   padding: 0 !important;
   overflow: visible !important;
   z-index: 25;
-}
-
-/* Keep the docked right side panel tab strip (Files/Browser) anchored at the top of the panel */
-html[data-mtm-unified-titlebar="true"] [data-split-main] > header[data-mtm-unified-collapsed="true"]:not([data-mtm-side-panel-docked="true"]) > div:has(#opencode-side-panel-top),
-html[data-mtm-unified-titlebar="true"] [data-split-main] > header[data-mtm-unified-collapsed="true"]:not([data-mtm-side-panel-docked="true"]) > [data-slot="side-panel-edge"] {
-  height: 0 !important;
-  overflow: hidden !important;
-  pointer-events: none;
-}
-
-html[data-mtm-unified-titlebar="true"] [data-split-main] > header[data-mtm-unified-collapsed="true"][data-mtm-side-panel-docked="true"] > div:has(#opencode-side-panel-top),
-html[data-mtm-unified-titlebar="true"] [data-split-main] > header[data-mtm-unified-collapsed="true"][data-mtm-side-panel-docked="true"] > [data-slot="side-panel-edge"] {
-  height: 44px !important;
-}
-
-html[data-mtm-unified-titlebar="true"] [data-split-main] > header[data-mtm-unified-collapsed="true"][data-mtm-side-panel-docked="true"] #opencode-side-panel-top {
-  border-top: 1px solid var(--border-weaker-base);
-}
-
-/* Offset docked right side panel content below its 44px tab strip */
-html[data-mtm-unified-titlebar="true"] [data-split-main][data-mtm-side-panel-docked="true"] aside#files-panel {
-  padding-top: 44px;
-  box-sizing: border-box;
 }
 
 
@@ -2067,7 +2326,7 @@ html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] [data-compon
   display: none !important;
 }
 
-/* Override Tailwind v4 `@layer utilities` `!important` classes (!important in earlier layer wins) */
+/* Override Tailwind v4 `@layer components` / `@layer utilities` `!important` classes (!important in earlier layer wins) */
 @layer base {
   html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] [data-component="keybind"] {
     display: none !important;
@@ -2078,6 +2337,21 @@ html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-btn="new-chat"] [data-compon
   html[data-mtm-sidebar-inbox="true"] [data-mtm-has-draft="true"]:focus-within > div:first-child,
   html[data-mtm-sidebar-inbox="true"] [data-mtm-has-draft="true"][data-menu-open] > div:first-child {
     padding-right: 90px !important;
+  }
+
+  /* Compact Browser & Files tabs inside the unified window titlebar */
+  .mtm-unified-bar #opencode-side-panel-top [data-component="tabs"][data-variant="normal"][data-orientation="horizontal"] {
+    height: 100% !important;
+  }
+
+  .mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] [data-slot="tabs-trigger"] {
+    height: 26px !important;
+    padding: 0 0 0 7px !important;
+  }
+
+  .mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] [data-tab-label],
+  .mtm-unified-bar #opencode-side-panel-top [data-slot="tabs-list"][data-browser-tabs] [data-file-chip] input[type="text"] {
+    line-height: 16px !important;
   }
 }
 
