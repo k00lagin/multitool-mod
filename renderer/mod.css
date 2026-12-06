@@ -1332,7 +1332,7 @@ html[data-mtm-unified-titlebar="true"] [data-mtm-unified-brand="true"] {
   width: 8px;
   transform: translateX(-50%);
   z-index: 48;
-  cursor: col-resize;
+  cursor: ew-resize;
   -webkit-app-region: no-drag;
   app-region: no-drag;
   transition: left 200ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -3173,4 +3173,42 @@ html[data-mtm-meetings-panel="true"][data-mtm-sidebar-inbox="true"] [data-mtm-in
 .mtm-meetings-panel-surface .memento-surface {
   flex: 1;
   min-height: 0;
+}
+
+/* ============================================================================
+ * Resize handle fixes: high-contrast OS cursors + centered right-panel hit box
+ * ============================================================================ */
+
+/* Replace Chromium's 1-bpp monochrome XOR col-resize/row-resize cursors (which can turn
+   white/invisible on light themes on Windows) with native RGBA ew-resize/ns-resize cursors. */
+[data-component="resize-handle"][data-direction="horizontal"] {
+  cursor: ew-resize;
+}
+
+[data-component="resize-handle"][data-direction="vertical"] {
+  cursor: ns-resize;
+}
+
+html:has([data-component="sidebar-resize"][data-sizing], [data-component="panel-resize"][data-sizing]),
+html:has([data-component="sidebar-resize"][data-sizing], [data-component="panel-resize"][data-sizing]) * {
+  cursor: ew-resize !important;
+}
+
+html:has([data-component="terminal-resize"][data-sizing]),
+html:has([data-component="terminal-resize"][data-sizing]) * {
+  cursor: ns-resize !important;
+}
+
+/* Center the right side panel resize hit area symmetrically (±4px) across the divider line */
+:root [data-component="panel-resize"] [data-component="resize-handle"] {
+  width: 8px;
+  inset-inline-end: -4px;
+  transform: none;
+}
+
+:root [data-component="panel-resize"] [data-component="resize-handle"]::after {
+  left: 3px;
+  right: auto;
+  width: 2px;
+  transform: none;
 }
