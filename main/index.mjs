@@ -16,6 +16,7 @@ import { createSidebarEdgePlugin } from "./plugins/sidebar-edge.mjs";
 import { createSidebarInboxPlugin } from "./plugins/sidebar-inbox.mjs";
 import { createContextTooltipPlugin } from "./plugins/context-tooltip.mjs";
 import { createMeetingsPanelPlugin } from "./plugins/meetings-panel.mjs";
+import { createUnifiedRightPanelPlugin } from "./plugins/unified-right-panel.mjs";
 
 let initialized = false;
 
@@ -59,6 +60,7 @@ export async function bootstrap(env) {
   plugins.register(createSidebarInboxPlugin());
   plugins.register(createContextTooltipPlugin());
   plugins.register(createMeetingsPanelPlugin());
+  plugins.register(createUnifiedRightPanelPlugin());
   await plugins.initAll();
 
   // Core mod IPC endpoints

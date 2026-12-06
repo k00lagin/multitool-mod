@@ -35,11 +35,13 @@ export function initUnifiedTitlebar() {
   let observedWindowArea = null;
   let observedMainShell = null;
   let observedSidePanelTop = null;
+  let observedTitlebarSlot = null;
   let observedResizeTargets = new Set();
 
   const areaObserver = new MutationObserver(() => syncGeometry());
   const shellObserver = new MutationObserver(() => syncGeometry());
   const sidePanelTopObserver = new MutationObserver(() => syncGeometry());
+  const titlebarSlotObserver = new MutationObserver(() => syncGeometry());
   const resizeObserver =
     typeof ResizeObserver === "function" ? new ResizeObserver(() => syncGeometry()) : null;
 
@@ -186,6 +188,7 @@ export function initUnifiedTitlebar() {
     observedWindowArea = setObservedTarget(areaObserver, observedWindowArea, null);
     observedMainShell = setObservedTarget(shellObserver, observedMainShell, null);
     observedSidePanelTop = setObservedTarget(sidePanelTopObserver, observedSidePanelTop, null);
+    observedTitlebarSlot = setObservedTarget(titlebarSlotObserver, observedTitlebarSlot, null);
     syncResizeTargets([]);
   }
 
@@ -444,6 +447,10 @@ export function initUnifiedTitlebar() {
         "data-side-panel-resizing",
         "data-side-panel-edge"
       ]
+    });
+    observedTitlebarSlot = setObservedTarget(titlebarSlotObserver, observedTitlebarSlot, titlebarSlot, {
+      childList: true,
+      subtree: true
     });
     syncResizeTargets([strip, controls, brandBlock, titlebarSlot, mainShell]);
 

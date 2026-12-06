@@ -249,6 +249,7 @@ export function initMiniToolbars() {
 
   function restoreThemeToggle() {
     if (movedThemeWrap && originalThemeParent && originalThemeParent.isConnected) {
+      movedThemeWrap.removeAttribute("data-mtm-slot-item");
       if (movedThemeWrap.parentElement !== originalThemeParent) {
         originalThemeParent.appendChild(movedThemeWrap);
       }
@@ -256,7 +257,9 @@ export function initMiniToolbars() {
     movedThemeWrap = null;
     originalThemeParent = null;
     if (titlebarSlot) {
-      titlebarSlot.remove();
+      if (titlebarSlot.childElementCount === 0) {
+        titlebarSlot.remove();
+      }
       titlebarSlot = null;
     }
   }
@@ -295,6 +298,7 @@ export function initMiniToolbars() {
 
     originalThemeParent = desktopSettingsWrap;
     movedThemeWrap = themeWrap;
+    themeWrap.setAttribute("data-mtm-slot-item", "theme");
     titlebarSlot.appendChild(themeWrap);
   }
 

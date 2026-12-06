@@ -119,7 +119,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     sidebarAutoPeek: true,
     sidebarInbox: true,
     contextHoverTooltip: true,
-    meetingsInSidePanel: true
+    meetingsInSidePanel: true,
+    unifiedRightPanel: true
   },
   appearance: {
     // Compact icon-only sidebar footer (Settings + Limits) and Theme toggle in window titlebar
@@ -199,6 +200,9 @@ function normalizeConfig(raw) {
   }
   if (typeof raw.behavior?.meetingsInSidePanel === "boolean") {
     base.behavior.meetingsInSidePanel = raw.behavior.meetingsInSidePanel;
+  }
+  if (typeof raw.behavior?.unifiedRightPanel === "boolean") {
+    base.behavior.unifiedRightPanel = raw.behavior.unifiedRightPanel;
   }
 
   const a = raw.appearance && typeof raw.appearance === "object" ? raw.appearance : {};
