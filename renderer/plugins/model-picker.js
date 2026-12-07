@@ -46,11 +46,11 @@ const STRINGS = {
 };
 
 const VARIANT_NAMES = {
-  ru: { none: "Без рассуждения", minimal: "Минимальная", low: "Низкая", medium: "Средняя", high: "Высокая", xhigh: "Очень высокая", max: "Максимальная" },
+  ru: { none: "Без рассуждения", minimal: "Минимальное", low: "Низкое", medium: "Среднее", high: "Высокое", xhigh: "Очень высокое", max: "Максимальное" },
   en: { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Maximum" }
 };
 const VARIANT_SHORT = {
-  ru: { none: "Выкл.", minimal: "Мин.", low: "Низко", medium: "Средне", high: "Высоко", xhigh: "Оч. высоко", max: "Макс" },
+  ru: { none: "Выкл.", minimal: "Мин.", low: "Низкое", medium: "Среднее", high: "Высокое", xhigh: "Оч. высокое", max: "Макс" },
   en: { none: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max" }
 };
 const VARIANT_RANK = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -379,34 +379,31 @@ function createModelPicker(props, deps) {
   const BUILTIN_TAB = "multitool";
   const tabIdOf = (id) => (isBuiltin(id) ? BUILTIN_TAB : id);
   const popular = app.popularProviders ?? [];
-  const menuFor = (item, teamAvailable) =>
-    app.modelMenuOptions
-      ? app.modelMenuOptions({ providerID: item.provider.id, variants: item.variants, teamAvailable })
-      : { team: false, options: Object.keys(item.variants ?? {}) };
-  const teamCapable = (item) => menuFor(item, ultra()?.available?.(item) ?? false).team;
+  const isMoa = (item) =>
+    app.isMoaModel?.(item.provider.id, item.id) ?? (item.provider.id === "gigachat" && item.id === "GigaChat-3.5-Ultra-Reasoning");
+
+  function modelName(item, compact = false) {
+    if (isMoa(item)) return "MultiTool MoA";
+    return compact ? shortName(item.name, item.provider) : item.name;
+  }
 
   function levelsFor(item) {
-    if (!item) return null;
-    const menu = menuFor(item, ultra()?.available?.(item) ?? false);
-    if (menu.team) return { kind: "team", options: menu.options };
-    const options = orderVariants(menu.options);
-    return options.length ? { kind: "variant", options } : null;
+    return item && !isMoa(item) ? orderVariants(Object.keys(item.variants ?? {})) : [];
   }
 
-  function levelValue(item, levels) {
-    if (!levels) return null;
-    if (levels.kind === "team") return ultra()?.enabled?.() ? "team" : "normal";
+  function levelValue(levels) {
+    if (!levels.length) return null;
     const value = model.variant.current();
-    return levels.options.includes(value) ? value : levels.options[0];
+    return levels.includes(value) ? value : levels[0];
   }
 
-  function levelLabel(levels, value, short = false) {
-    if (!levels || !value) return "";
-    if (levels.kind === "team") return t(value === "team" ? "model.mode.team" : "model.mode.normal") ?? value;
-    const word = t(short ? `model.variant.short.${value}` : `model.variant.${value}`);
-    if (word) return word;
+  function levelLabel(value, short = false) {
+    if (!value) return "";
+    const locale = lang();
     const table = short ? VARIANT_SHORT : VARIANT_NAMES;
-    return table[lang()][value] ?? VARIANT_NAMES[lang()][value] ?? value[0].toUpperCase() + value.slice(1);
+    if (locale === "ru" && table.ru[value]) return table.ru[value];
+    return t(short ? `model.variant.short.${value}` : `model.variant.${value}`)
+      ?? table[locale][value] ?? VARIANT_NAMES[locale][value] ?? value[0].toUpperCase() + value.slice(1);
   }
 
   const keyOf = (item) => `${item.provider.id}/${item.id}`;
@@ -428,22 +425,23 @@ function createModelPicker(props, deps) {
       a === b ? 0 : a === BUILTIN_TAB ? -1 : b === BUILTIN_TAB ? 1 : rank(a) - rank(b)
     );
     const providers = ids.map((id) => {
-      const rows = byTab.get(id).sort((a, b) => a.name.localeCompare(b.name));
+      const rows = byTab.get(id).sort((a, b) => modelName(a).localeCompare(modelName(b)));
       const name = id === BUILTIN_TAB ? "MultiTool" : rows[0].provider.name || id;
       return {
         id,
         name,
         models: rows.map((raw) => {
-          const short = shortName(raw.name, raw.provider);
+          const displayName = modelName(raw);
+          const short = modelName(raw, true);
           return {
             key: keyOf(raw),
             raw,
             providerId: raw.provider.id,
-            name: raw.name,
+            name: displayName,
             short,
             free: app.isFree ? app.isFree(id, raw.cost) : false,
             latest: !!raw.latest,
-            haystack: `${raw.name} ${short} ${raw.id} ${name} ${id} ${PROVIDER_ALIASES[id] ?? ""}`.toLowerCase()
+            haystack: `${raw.name} ${displayName} ${short} ${raw.id} ${name} ${id} ${PROVIDER_ALIASES[id] ?? ""}`.toLowerCase()
           };
         })
       };
@@ -494,16 +492,15 @@ function createModelPicker(props, deps) {
   function snapshot() {
     const item = currentItem();
     const levels = levelsFor(item);
-    const value = levelValue(item, levels);
-    const n = levels?.options.length ?? 0;
-    const idx = levels ? levels.options.indexOf(value) : -1;
+    const value = levelValue(levels);
+    const idx = levels.indexOf(value);
     return {
       item,
       key: item ? keyOf(item) : null,
       levels,
       value,
       idx,
-      isMax: levels?.kind === "variant" && n > 1 && idx === n - 1,
+      isMax: levels.length > 1 && idx === levels.length - 1,
       unavailable: !!ultra()?.unavailable?.()
     };
   }
@@ -512,8 +509,8 @@ function createModelPicker(props, deps) {
     const item = snap.item;
     tIcon.innerHTML = item ? providerIcon(item.provider.id) : "";
     tIcon.hidden = !item;
-    tName.textContent = item ? shortName(item.name, item.provider) : t("dialog.model.select.title") ?? S().choose;
-    const level = levelLabel(snap.levels, snap.value, true);
+    tName.textContent = item ? modelName(item, true) : t("dialog.model.select.title") ?? S().choose;
+    const level = levelLabel(snap.value, true);
     tLevel.textContent = level;
     tLevel.hidden = !level;
     tLevel.toggleAttribute("data-max", snap.isMax);
@@ -524,8 +521,8 @@ function createModelPicker(props, deps) {
     if (prev && snap.isMax && !prev.isMax && prev.key === snap.key && !isOpen() && !reduceMotion.matches) {
       restartClass(content, "is-surge", 950);
     }
-    const full = levelLabel(snap.levels, snap.value);
-    trigger?.setAttribute("aria-label", item ? `${item.name}${full ? `, ${full}` : ""}` : S().choose);
+    const full = levelLabel(snap.value);
+    trigger?.setAttribute("aria-label", item ? `${modelName(item)}${full ? `, ${full}` : ""}` : S().choose);
   }
 
   solid.createEffect(() => {
@@ -536,7 +533,7 @@ function createModelPicker(props, deps) {
     solid.untrack(() => {
       const prev = lastSnap;
       lastSnap = snap;
-      if (snap.key && snap.value && snap.levels?.kind === "variant") {
+      if (snap.key && snap.value) {
         const p = getPrefs();
         if (p.variants[snap.key] !== snap.value) {
           p.variants[snap.key] = snap.value;
@@ -590,7 +587,6 @@ function createModelPicker(props, deps) {
             <span class="mtm-mp-reason-label"></span>
             <span class="mtm-mp-reason-value"></span>
             <span class="mtm-mp-reason-model"></span>
-            <kbd class="mtm-mp-kbd">Ctrl+T</kbd>
           </div>
           <div class="mtm-mp-slider" role="slider" tabindex="-1">
             <div class="mtm-mp-track"><div class="mtm-mp-fill"></div><div class="mtm-mp-stops"></div></div>
@@ -932,7 +928,7 @@ function createModelPicker(props, deps) {
     hideTimer = setTimeout(() => {
       if (pop && !isOpen()) pop.hidden = true;
     }, 170);
-    if (reason === "escape" || reason === "select") {
+    if (reason === "escape") {
       if (props.onClose) {
         queueMicrotask(() => props.onClose?.(reason));
       } else {
@@ -957,7 +953,7 @@ function createModelPicker(props, deps) {
     updateRail({ instant: true });
   }
 
-  function selectModel(entry, { close = false, flashIndex = -1 } = {}) {
+  function selectModel(entry, flashIndex) {
     if (!entry) return;
     const raw = entry.raw;
     const levels = levelsFor(raw);
@@ -965,22 +961,18 @@ function createModelPicker(props, deps) {
     const kept = model.variant.selected?.();
     app.trackAction?.("model.select", "composer");
     model.set({ modelID: raw.id, providerID: raw.provider.id }, { recent: true });
-    if (!teamCapable(raw)) ultra()?.set?.(false);
-    if (levels?.kind === "variant") {
-      const next = levels.options.includes(remembered)
+    if (!ultra()?.available?.(raw)) ultra()?.set?.(false);
+    if (levels.length) {
+      const next = levels.includes(remembered)
         ? remembered
-        : levels.options.includes(kept)
+        : levels.includes(kept)
           ? kept
-          : Object.hasOwn(raw.variants ?? {}, "medium")
+          : levels.includes("medium")
             ? "medium"
             : void 0;
       if (next !== model.variant.selected?.()) model.variant.set(next);
     }
-    if (close) {
-      closePicker("select");
-      return;
-    }
-    if (flashIndex >= 0) restartClass(rowAt(flashIndex), "is-flash", 560);
+    restartClass(rowAt(flashIndex), "is-flash", 560);
   }
 
   function pickByIndex(i) {
@@ -990,7 +982,7 @@ function createModelPicker(props, deps) {
       return;
     }
     setHighlight(i);
-    selectModel(entry, { flashIndex: i });
+    selectModel(entry, i);
   }
 
   function toggleFavorite(entry) {
@@ -1016,19 +1008,19 @@ function createModelPicker(props, deps) {
     const snap = lastSnap ?? snapshot();
     const item = snap.item;
     const levels = snap.levels;
-    dom.reasonModel.textContent = item ? shortName(item.name, item.provider) : "";
-    dom.reasonLabel.textContent = levels?.kind === "team" ? t("model.mode.title") ?? s.reasoning : s.reasoning;
+    dom.reasonModel.textContent = item ? modelName(item, true) : "";
+    dom.reasonLabel.textContent = s.reasoning;
     const { reason, slider, stops, reasonValue } = dom;
-    if (!levels || levels.options.length < 2) {
-      reason.toggleAttribute("data-disabled", !levels);
-      reason.toggleAttribute("data-single", !!levels);
+    if (levels.length < 2) {
+      reason.toggleAttribute("data-disabled", !levels.length);
+      reason.toggleAttribute("data-single", levels.length === 1);
       slider.setAttribute("aria-disabled", "true");
       slider.removeAttribute("aria-valuenow");
       slider.removeAttribute("aria-valuetext");
-      reasonValue.textContent = levels ? levelLabel(levels, snap.value) : s.unsupported;
+      reasonValue.textContent = levelLabel(snap.value) || s.unsupported;
       reasonValue.removeAttribute("data-max");
       slider.removeAttribute("data-max");
-      slider.style.setProperty("--f", levels ? "1" : "0");
+      slider.style.setProperty("--f", levels.length ? "1" : "0");
       stops.innerHTML = "";
       stopsKey = "";
       lastMax = false;
@@ -1038,17 +1030,17 @@ function createModelPicker(props, deps) {
     reason.removeAttribute("data-disabled");
     reason.removeAttribute("data-single");
     slider.removeAttribute("aria-disabled");
-    const n = levels.options.length;
+    const n = levels.length;
     const idx = Math.max(0, snap.idx);
-    const key = levels.options.join(",");
+    const key = levels.join(",");
     if (key !== stopsKey) {
-      stops.innerHTML = levels.options.map((_, i) => `<span class="mtm-mp-stop" style="--k:${i / (n - 1)}"></span>`).join("");
+      stops.innerHTML = levels.map((_, i) => `<span class="mtm-mp-stop" style="--k:${i / (n - 1)}"></span>`).join("");
       stopsKey = key;
     }
     stops.querySelectorAll(".mtm-mp-stop").forEach((el, i) => el.classList.toggle("is-on", i <= idx));
     if (!fromDrag && !drag) slider.style.setProperty("--f", String(idx / (n - 1)));
     const prevText = reasonValue.textContent;
-    const label = levelLabel(levels, snap.value);
+    const label = levelLabel(snap.value);
     reasonValue.textContent = label;
     if (!initial && prevText !== label) restartClass(reasonValue, "is-tick", 300);
     reasonValue.toggleAttribute("data-max", snap.isMax);
@@ -1063,26 +1055,23 @@ function createModelPicker(props, deps) {
   }
 
   function setLevel(idx) {
-    const item = currentItem();
-    const levels = levelsFor(item);
-    if (!levels || levels.options.length < 2) return false;
-    idx = clamp(idx, 0, levels.options.length - 1);
-    const value = levels.options[idx];
-    if (value === levelValue(item, levels)) return false;
-    if (levels.kind === "team") ultra()?.set?.(value === "team");
-    else model.variant.set(value);
+    const levels = levelsFor(currentItem());
+    if (levels.length < 2) return false;
+    idx = clamp(idx, 0, levels.length - 1);
+    const value = levels[idx];
+    if (value === levelValue(levels)) return false;
+    model.variant.set(value);
     return true;
   }
 
   function stepLevel(dir, { wrap = false } = {}) {
-    const item = currentItem();
-    const levels = levelsFor(item);
-    if (!levels || levels.options.length < 2) {
+    const levels = levelsFor(currentItem());
+    if (levels.length < 2) {
       restartClass(isOpen() ? dom.slider : content, "is-bump", 340);
       return;
     }
-    const n = levels.options.length;
-    let idx = levels.options.indexOf(levelValue(item, levels)) + dir;
+    const n = levels.length;
+    let idx = levels.indexOf(levelValue(levels)) + dir;
     if (wrap) idx = (idx + n) % n;
     if (!setLevel(idx) && isOpen()) restartClass(dom.slider, "is-bump", 340);
   }
@@ -1149,26 +1138,24 @@ function createModelPicker(props, deps) {
       }
       const row = e.target.closest(".mtm-mp-row");
       if (!row) return;
-      const entry = state.visible[Number(row.dataset.index)];
-      if (!entry) return;
-      if (e.target.closest("[data-star]")) toggleFavorite(entry);
-      else selectModel(entry, { close: true });
+      const index = Number(row.dataset.index);
+      if (e.target.closest("[data-star]")) toggleFavorite(state.visible[index]);
+      else pickByIndex(index);
     });
 
     slider.addEventListener("pointerdown", (e) => {
       const levels = levelsFor(currentItem());
-      if (!levels || levels.options.length < 2 || e.button !== 0) return;
+      if (levels.length < 2 || e.button !== 0) return;
       e.preventDefault();
       tip.hide();
       slider.setPointerCapture(e.pointerId);
       drag = { startX: e.clientX, moved: false };
-      setLevel(Math.round(fractionAt(e.clientX) * (levels.options.length - 1)));
+      setLevel(Math.round(fractionAt(e.clientX) * (levels.length - 1)));
     });
     slider.addEventListener("pointermove", (e) => {
-      const item = currentItem();
-      const levels = levelsFor(item);
-      if (!levels || levels.options.length < 2) return;
-      const n = levels.options.length;
+      const levels = levelsFor(currentItem());
+      if (levels.length < 2) return;
+      const n = levels.length;
       const f = fractionAt(e.clientX);
       if (drag) {
         if (!drag.moved && Math.abs(e.clientX - drag.startX) < 3) return;
@@ -1180,7 +1167,7 @@ function createModelPicker(props, deps) {
       }
       const idx = Math.round(f * (n - 1));
       const { r, rad } = sliderGeometry();
-      tip.showAt(r.left + rad + (r.width - 2 * rad) * (idx / (n - 1)), r.top + 2, levelLabel(levels, levels.options[idx]));
+      tip.showAt(r.left + rad + (r.width - 2 * rad) * (idx / (n - 1)), r.top + 2, levelLabel(levels[idx]));
     });
     const endDrag = () => {
       if (!drag) return;
@@ -1242,12 +1229,10 @@ function createModelPicker(props, deps) {
         handled();
         setHighlight(state.highlight - 8);
         return;
-      case "Enter": {
+      case "Enter":
         handled();
-        const entry = state.visible[state.highlight];
-        if (entry) selectModel(entry, { close: true });
+        selectModel(state.visible[state.highlight], state.highlight);
         return;
-      }
       case "Tab":
         handled();
         cycleTab(e.shiftKey ? -1 : 1);

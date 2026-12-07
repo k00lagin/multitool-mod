@@ -19,6 +19,7 @@ import { createMeetingsPanelPlugin } from "./plugins/meetings-panel.mjs";
 import { createUnifiedRightPanelPlugin } from "./plugins/unified-right-panel.mjs";
 import { createQueuedInChatPlugin } from "./plugins/queued-in-chat.mjs";
 import { createModelPickerPlugin } from "./plugins/model-picker.mjs";
+import { createModelsCatalogPlugin } from "./plugins/models-catalog.mjs";
 
 let initialized = false;
 
@@ -65,6 +66,7 @@ export async function bootstrap(env) {
   plugins.register(createUnifiedRightPanelPlugin());
   plugins.register(createQueuedInChatPlugin());
   plugins.register(createModelPickerPlugin());
+  plugins.register(createModelsCatalogPlugin());
   await plugins.initAll();
 
   // Core mod IPC endpoints

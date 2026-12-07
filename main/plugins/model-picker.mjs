@@ -26,7 +26,7 @@ const REQUIRED_BINDINGS = [
   ["useGlobalSync", /function useGlobalSync\(/]
 ];
 
-const OPTIONAL_BINDINGS = ["modelMenuOptions", "isBuiltin", "isFree", "popularProviders", "trackAction"];
+const OPTIONAL_BINDINGS = ["isMoaModel", "isBuiltin", "isFree", "popularProviders", "trackAction"];
 
 export function findProviderSprite(asarPath) {
   if (!asarPath) return null;
