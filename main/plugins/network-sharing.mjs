@@ -91,6 +91,25 @@ function readJsonBody(req) {
   });
 }
 
+function mergeHeaderTokenList(...values) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of values) {
+    const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    for (const item of list) {
+      for (const token of String(item).split(",")) {
+        const trimmed = token.trim();
+        if (!trimmed) continue;
+        const lower = trimmed.toLowerCase();
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+        out.push(trimmed);
+      }
+    }
+  }
+  return out.join(", ");
+}
+
 function setCorsHeaders(req, res) {
   const origin = req.headers.origin;
   res.setHeader("Access-Control-Allow-Origin", origin || "*");
@@ -710,6 +729,13 @@ export function createNetworkSharingPlugin() {
             respHeaders["access-control-allow-credentials"] = "true";
             respHeaders["access-control-allow-headers"] =
               "Authorization, Content-Type, X-Opencode-Directory, X-Opencode-Workspace, X-MultiTool-Direct, Cache-Control, Last-Event-ID, Accept";
+            const mergedExpose = mergeHeaderTokenList(
+              res.getHeader("access-control-expose-headers"),
+              respHeaders["access-control-expose-headers"]
+            );
+            if (mergedExpose) {
+              respHeaders["access-control-expose-headers"] = mergedExpose;
+            }
             respHeaders["x-multitool-direct-version"] = String(DIRECT_PROTOCOL_VERSION);
 
             const contentType = String(respHeaders["content-type"] || "").toLowerCase();

@@ -908,7 +908,9 @@ export function createMultihostMultiplexer({
     const proxyReq = transport.request(base, { path, method: req.method, headers }, (proxyRes) => {
       const responseHeaders = { ...proxyRes.headers };
       for (const key of Object.keys(responseHeaders)) {
-        if (key.startsWith("access-control-")) delete responseHeaders[key];
+        if (key.startsWith("access-control-") && key !== "access-control-expose-headers") {
+          delete responseHeaders[key];
+        }
       }
       if (res.hasHeader("vary")) {
         responseHeaders.vary = [responseHeaders.vary, res.getHeader("vary")].filter(Boolean).join(", ");

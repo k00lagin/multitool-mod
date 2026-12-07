@@ -7,7 +7,8 @@
   "scripts": {
     "install-mod": "node ./cli/manage.mjs install",
     "uninstall-mod": "node ./cli/manage.mjs uninstall",
-    "status": "node ./cli/manage.mjs status"
+    "status": "node ./cli/manage.mjs status",
+    "test": "node --test"
   },
   "dependencies": {
     "@opencode-ai/models": "^0.0.158"
