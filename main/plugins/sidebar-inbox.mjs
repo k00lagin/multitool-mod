@@ -173,20 +173,17 @@ export function transformSidebarInboxChunk(code) {
 
   // 1) PromptProvider / createPromptSession: live draft registry + scanner + cleaner
   const promptSessionAnchorRe =
-    /(const\s+actions2\s*=\s*createPromptActions\(setStore2,\s*\(\)\s*=>\s*\{\s*written\s*=\s*true;\s*drafts\$1\?\.postMessage\(cacheKey\(dir,\s*id2\)\);\s*\}\);)/;
+    /(const\s+actions2\s*=\s*createPromptActions\(setStore2,\s*\([^)]*\)\s*=>\s*\{[\s\S]{0,180}?written\s*=\s*true;\s*(drafts(?:\$\d+)?)\?\.postMessage\(cacheKey\(dir,\s*id2\)\);)(\s*\}\);)/;
   if (promptSessionAnchorRe.test(patched)) {
     patched = patched.replace(
       promptSessionAnchorRe,
-      () =>
+      (_m, head, _draftsVar, tail) =>
         `const __mtmSyncDraftNow = (parts) => {\n` +
         `    if (typeof window === "undefined") return;\n` +
         `    window.__multitoolModDrafts?._report?.(dir, id2 || null, parts ?? store2.prompt);\n` +
         `  };\n` +
-        `  const actions2 = createPromptActions(setStore2, () => {\n` +
-        `    written = true;\n` +
-        `    drafts$1?.postMessage(cacheKey(dir, id2));\n` +
-        `    queueMicrotask(() => __mtmSyncDraftNow(store2.prompt));\n` +
-        `  });`
+        `  ${head}\n` +
+        `    queueMicrotask(() => __mtmSyncDraftNow(store2.prompt));${tail}`
     );
 
     const decodeRestoredRe =
@@ -200,12 +197,14 @@ export function transformSidebarInboxChunk(code) {
     }
 
     const draftsBroadcastRe =
-      /(drafts\$1\?\.addEventListener\("message",\s*\(event\)\s*=>\s*\{[\s\S]*?\}\);)/;
+      /(drafts(?:\$\d+)?\?\.addEventListener\("message",\s*\(event\)\s*=>\s*\{[\s\S]*?\}\);)/;
     if (draftsBroadcastRe.test(patched)) {
       patched = patched.replace(
         draftsBroadcastRe,
-        (m) =>
-          `${m}\n` +
+        (m) => {
+          const cacheVar = m.match(/(\bcache(?:\$\d+)?)\.get\(/)?.[1] || "cache$2";
+          const draftsVar = m.match(/\b(drafts(?:\$\d+)?)\?\.addEventListener/)?.[1] || "drafts$1";
+          return `${m}\n` +
           `if (typeof window !== "undefined") {\n` +
           `  const __mtmDraftPrefix = "__mtm_draft_";\n` +
           `  const __mtmHomeDraftSlug = "__mtm_home__";\n` +
@@ -391,7 +390,7 @@ export function transformSidebarInboxChunk(code) {
           `      const sid = rawSessionId || void 0;\n` +
           `      const cKey = cacheKey(dirSlug, sid);\n` +
           `      __mtmSuppressParkKeys.delete(cKey);\n` +
-          `      const cached = cache$2.get(cKey);\n` +
+          `      const cached = ${cacheVar}.get(cKey);\n` +
           `      if (cached?.value?.reset) {\n` +
           `        try { cached.value.reset(); } catch {}\n` +
           `      }\n` +
@@ -406,11 +405,12 @@ export function transformSidebarInboxChunk(code) {
           `      } catch {}\n` +
           `      __mtmDraftMap.delete(cKey);\n` +
           `      __mtmParkedDrafts.delete(cKey);\n` +
-          `      drafts$1?.postMessage(cKey);\n` +
+          `      ${draftsVar}?.postMessage(cKey);\n` +
           `      __mtmEmitDrafts();\n` +
           `    }\n` +
           `  };\n` +
-          `}`
+          `}`;
+        }
       );
       notes.push("PromptProvider drafts bridge");
     }
@@ -466,7 +466,7 @@ export function transformSidebarInboxChunk(code) {
     // 1c) PromptInput submit: capture & cleanly delete the originating new-chat draft upon send
     const submitNewSessionRe = /const\s+isNewSession\s*=\s*!params\.id;/;
     const submitNavRe = /navigate\(`\/\$\{base64Encode\(sessionDirectory\)\}\/session\/\$\{session\.id\}`\);/;
-    const submitClearRe = /const\s+clearInput\s*=\s*\(\)\s*=>\s*\{\s*prompt\.reset\(\);/;
+    const submitClearRe = /(const\s+clearInput\s*=\s*\(\)\s*=>\s*\{[\s\S]{0,240}?prompt\.reset\(\);)/;
     if (submitNewSessionRe.test(patched) && submitNavRe.test(patched) && submitClearRe.test(patched)) {
       patched = patched.replace(
         submitNewSessionRe,
@@ -482,9 +482,8 @@ export function transformSidebarInboxChunk(code) {
       );
       patched = patched.replace(
         submitClearRe,
-        () =>
-          `const clearInput = () => {\n` +
-          `      prompt.reset();\n` +
+        (_m, prefix) =>
+          `${prefix}\n` +
           `      if (__mtmSubmitDraftScope && typeof window !== "undefined") void window.__multitoolModDrafts?.clearDraft?.(__mtmSubmitDraftScope.dirSlug, __mtmSubmitDraftScope.rawSessionId);`
       );
       notes.push("PromptInput submit draft cleanup");

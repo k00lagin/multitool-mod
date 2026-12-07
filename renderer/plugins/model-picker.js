@@ -571,7 +571,7 @@ function createModelPicker(props, deps) {
   function ensurePop() {
     if (pop) return;
     pop = h(`
-      <div class="mtm-mp-pop" role="dialog" data-prevent-autofocus hidden>
+      <div class="mtm-mp-pop" role="dialog" data-prevent-autofocus data-browser-cover hidden>
         <div class="mtm-mp-rail" role="tablist">
           <span class="mtm-mp-rail-ind" aria-hidden="true"></span>
         </div>

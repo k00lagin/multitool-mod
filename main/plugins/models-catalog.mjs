@@ -505,7 +505,7 @@ export function patchSidecarModelsCatalog(code) {
   notes.push("ModelsDev.loadFromDisk");
 
   const variantsRe =
-    /(function\s+variants\d*\(model\)\s*\{\s*if\s*\(!model\.capabilities\.reasoning\s*\|\|\s*model\.providerID\s*===\s*"giga4-opd"\)\s*return\s*\{\};)/;
+    /(function\s+variants\d*\(model\)\s*\{\s*if\s*\(!model\.capabilities\.reasoning(?:\s*\|\|\s*model\.providerID\s*===\s*"giga4-opd")?\)\s*return\s*\{\};)/;
   if (!variantsRe.test(patched)) {
     return { applied: false, code, note: "variants2 anchor not found" };
   }

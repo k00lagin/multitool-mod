@@ -364,6 +364,7 @@ function __MtmUnifiedAddMenu(props) {
           get children() {
             return createComponent(DropdownMenu.Content, {
               "class": "mtm-urp-add-menu",
+              "data-browser-cover": "",
               onCloseAutoFocus: (ev) => {
                 if (closedBySelection) {
                   closedBySelection = false;
@@ -422,6 +423,7 @@ function __MtmUnifiedAddMenu(props) {
                               get children() {
                                 return createComponent(DropdownMenu.SubContent, {
                                   "class": "mtm-urp-add-menu mtm-urp-add-submenu",
+                                  "data-browser-cover": "",
                                   get children() {
                                     return createComponent(For, {
                                       each: item.subItems,
@@ -2081,6 +2083,7 @@ function __MtmUnifiedPanelBody(props) {
         return createComponent(DropdownMenu.Portal, {
           get children() {
             return createComponent(DropdownMenu.Content, {
+              "data-browser-cover": "",
               onCloseAutoFocus: (ev) => {
                 if (!renameRequested) return;
                 ev.preventDefault();
@@ -2465,10 +2468,10 @@ function patchSessionChunk(code) {
     ],
     [
       "SessionSidePanel render UnifiedPanelBody",
-      /(if \(window\.__mtmMeetings\?\.PanelBody\) \{\r?\n      insert\(_el\$17, createComponent\(Show, \{\r?\n        get when\(\) \{\r?\n          return meetingsOpen\(\);\r?\n        \},[\s\S]*?\r?\n      \}\), _el\$19\);\r?\n    \})/,
-      (m) => `${m}
+      /(if \(window\.__mtmMeetings\?\.PanelBody\) \{\r?\n      insert\((_el\$\d+), createComponent\(Show, \{\r?\n        get when\(\) \{\r?\n          return meetingsOpen\(\);\r?\n        \},[\s\S]*?\r?\n      \}\), (_el\$\d+)\);\r?\n    \})/,
+      (m, _full, parentEl, markerEl) => `${m}
     if (window.__mtmUnifiedPanel?.Body) {
-      insert(_el$17, createComponent(Show, {
+      insert(${parentEl}, createComponent(Show, {
         get when() {
           return __mtmUnifiedOn();
         },
@@ -2582,7 +2585,7 @@ function patchSessionChunk(code) {
             renderAside: () => createComponent(SessionAsidePanel, {})
           });
         }
-      }), _el$19);
+      }), ${markerEl});
     }`
     ],
     [
@@ -2598,14 +2601,14 @@ function patchSessionChunk(code) {
     ],
     [
       "SessionSidePanel aria-label & hide legacy files pane in unified mode",
-      /var _v\$5 = meetingsOpen\(\) \? language\.locale\(\) === "ru" \? "Встречи" : "Meetings" : browserOpen\(\) \? language\.locale\(\) === "ru" \? "Браузер" : "Browser" : language\.t\("palette\.group\.files"\),([\s\S]*?)_v\$13 = !!\(browserShown\(\) \|\| meetingsOpen\(\)\);/,
-      (_m, middle) =>
-        `var _v$5 = __mtmUnifiedOn() ? language.locale() === "ru" ? "Правая панель" : "Right panel" : meetingsOpen() ? language.locale() === "ru" ? "Встречи" : "Meetings" : browserOpen() ? language.locale() === "ru" ? "Браузер" : "Browser" : language.t("palette.group.files"),${middle}_v$13 = !!(browserShown() || meetingsOpen() || __mtmUnifiedOn());`
+      /var (_v\$\d*) = meetingsOpen\(\) \? language\.locale\(\) === "ru" \? "Встречи" : "Meetings" : browserOpen\(\) \? language\.locale\(\) === "ru" \? "Браузер" : "Browser" : language\.t\("palette\.group\.files"\),([\s\S]*?)(_v\$\d*) = !!\(browserShown\(\) \|\| meetingsOpen\(\)\);/,
+      (_m, labelVar, middle, hideVar) =>
+        `var ${labelVar} = __mtmUnifiedOn() ? language.locale() === "ru" ? "Правая панель" : "Right panel" : meetingsOpen() ? language.locale() === "ru" ? "Встречи" : "Meetings" : browserOpen() ? language.locale() === "ru" ? "Браузер" : "Browser" : language.t("palette.group.files"),${middle}${hideVar} = !!(browserShown() || meetingsOpen() || __mtmUnifiedOn());`
     ],
     [
       "TerminalPanel prevent duplicate mount when PTY claimed by unified right panel",
-      /insert\(_el\$8, createComponent\(Show, \{\r?\n                get when\(\) \{\r?\n                  return activeTerminal\(\);\r?\n                \},\r?\n                keyed: true,/,
-      () => `insert(_el$8, createComponent(Show, {
+      /insert\((_el\$\d+), createComponent\(Show, \{\r?\n                get when\(\) \{\r?\n                  return activeTerminal\(\);\r?\n                \},\r?\n                keyed: true,/,
+      (_m, elVar) => `insert(${elVar}, createComponent(Show, {
                 get when() {
                   const active = activeTerminal();
                   if (!active) return void 0;
@@ -2774,8 +2777,8 @@ function patchHomeChunk(code) {
     ],
     [
       "Home Panel render UnifiedPanelBody",
-      /(insert\(_el\$5, createComponent\(Show, \{\r?\n      get when\(\) \{\r?\n        return meetingsOpen\(\) && Boolean\(window\.__mtmMeetings\?\.PanelBody\);\r?\n      \},)/,
-      (m) => `insert(_el$5, createComponent(Show, {
+      /(insert\((_el\$\d+), createComponent\(Show, \{\r?\n      get when\(\) \{\r?\n        return meetingsOpen\(\) && Boolean\(window\.__mtmMeetings\?\.PanelBody\);\r?\n      \},)/,
+      (m, _full, parentEl) => `insert(${parentEl}, createComponent(Show, {
       get when() {
         return __mtmUnifiedOn() && Boolean(window.__mtmUnifiedPanel?.Body);
       },
@@ -2804,8 +2807,8 @@ function patchHomeChunk(code) {
     ],
     [
       "Home Panel aria-label",
-      /var _v\$3 = meetingsOpen\(\) \? language\.locale\(\) === "ru" \? "Встречи" : "Meetings" : language\.locale\(\) === "ru" \? "Браузер" : "Browser",/,
-      () => `var _v$3 = __mtmUnifiedOn() ? language.locale() === "ru" ? "Правая панель" : "Right panel" : meetingsOpen() ? language.locale() === "ru" ? "Встречи" : "Meetings" : language.locale() === "ru" ? "Браузер" : "Browser",`
+      /var (_v\$\d*) = meetingsOpen\(\) \? language\.locale\(\) === "ru" \? "Встречи" : "Meetings" : language\.locale\(\) === "ru" \? "Браузер" : "Browser",/,
+      (_m, labelVar) => `var ${labelVar} = __mtmUnifiedOn() ? language.locale() === "ru" ? "Правая панель" : "Right panel" : meetingsOpen() ? language.locale() === "ru" ? "Встречи" : "Meetings" : language.locale() === "ru" ? "Браузер" : "Browser",`
     ]
   ];
 

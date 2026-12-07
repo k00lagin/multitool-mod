@@ -342,8 +342,8 @@ function __MtmQueuedChatList(props) {
     ],
     [
       "SessionComposerRegion hide followup dock when queuedMessagesInChat is enabled",
-      /insert\(_el\$5, createComponent\(Show, \{\r?\n          get when\(\) \{\r?\n            return props\.followup\?\.items\.length;\r?\n          \},\r?\n          get children\(\) \{\r?\n            return createComponent\(SessionFollowupDock,/,
-      () => `insert(_el$5, createComponent(Show, {
+      /insert\((_el\$\d+), createComponent\(Show, \{\r?\n          get when\(\) \{\r?\n            return props\.followup\?\.items\.length;\r?\n          \},\r?\n          get children\(\) \{\r?\n            return createComponent\(SessionFollowupDock,/,
+      (_m, elVar) => `insert(${elVar}, createComponent(Show, {
           get when() {
             return !__mtmQueuedInChat() && props.followup?.items.length;
           },
@@ -352,9 +352,9 @@ function __MtmQueuedChatList(props) {
     ],
     [
       "MessageTimeline render in-chat queued messages below agent turns",
-      /(insert\(_el\$20, createComponent\(Show, \{\r?\n            get when\(\) \{\r?\n              return props\.preparation;\r?\n            \},[\s\S]*?return _el\$30;\r?\n            \}\)\(\)\r?\n          \}\), null\);)/,
-      (m) => `${m}
-          insert(_el$20, createComponent(Show, {
+      /(insert\((_el\$\d+), createComponent\(Show, \{\r?\n            get when\(\) \{\r?\n              return props\.preparation;\r?\n            \},[\s\S]*?return _el\$\d+;\r?\n            \}\)\(\)\r?\n          \}\), null\);)/,
+      (m, _full, listEl) => `${m}
+          insert(${listEl}, createComponent(Show, {
             get when() {
               return __mtmQueuedInChat() && (props.queuedChat?.items?.length ?? 0) > 0;
             },

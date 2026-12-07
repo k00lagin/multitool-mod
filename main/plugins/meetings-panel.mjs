@@ -666,9 +666,8 @@ if (typeof window !== "undefined") {
     ],
     [
       "MementoTitle back from recording",
-      /back\(translate\$2\("meetings\.back\.list"\), \(\) => navigate\("\/memento"\)\)\), \(\(\) => \{\r?\n                var _el\$23 = _tmpl\$13\$2\(\)/,
-      () => `back(translate$2("meetings.back.list"), () => __mtmGoMeetingsList(navigate, __mtmPanel))), (() => {
-                var _el$23 = _tmpl$13$2()`
+      /back\(translate\$2\("meetings\.back\.list"\), \(\) => navigate\("\/memento"\)\)\), (\(\(\) => \{\r?\n\s*var _el\$\d+ = _tmpl\$\d+(?:\$\d+)?\(\))/,
+      (_m, tail) => `back(translate$2("meetings.back.list"), () => __mtmGoMeetingsList(navigate, __mtmPanel))), ${tail}`
     ],
     [
       "MementoTitle back from meeting",
@@ -677,9 +676,9 @@ if (typeof window !== "undefined") {
     ],
     [
       "MementoSidebarRow root tag",
-      /var _el\$28 = _tmpl\$17\$1\(\), _el\$29 = _el\$28\.firstChild, _el\$30 = _el\$29\.firstChild, _el\$31 = _el\$30\.firstChild, _el\$32 = _el\$31\.nextSibling;/,
-      (m) => `${m}
-      _el$28.setAttribute("data-mtm-memento-sidebar", "true");`
+      /(function MementoSidebarRow\(\) \{[\s\S]{0,600}?var (_el\$\d+) = _tmpl\$\d+(?:\$\d+)?\(\), (_el\$\d+) = \2\.firstChild, (_el\$\d+) = \3\.firstChild, (_el\$\d+) = \4\.firstChild, (_el\$\d+) = \5\.nextSibling;)/,
+      (m, _full, rootEl) => `${m}
+      ${rootEl}.setAttribute("data-mtm-memento-sidebar", "true");`
     ],
     [
       "MementoSurface panel support",
@@ -753,10 +752,10 @@ function patchSessionChunk(code) {
     ],
     [
       "SessionSidePanel render Meetings body",
-      /(insert\(_el\$17, createComponent\(Show, \{\r?\n      get when\(\) \{\r?\n        return browserShown\(\);\r?\n      \},[\s\S]*?return _el\$18;\r?\n      \}\r?\n    \}\), _el\$19\);)/,
-      (m) => `${m}
+      /(insert\((_el\$\d+), createComponent\(Show, \{\r?\n      get when\(\) \{\r?\n        return browserShown\(\);\r?\n      \},[\s\S]*?return _el\$\d+;\r?\n      \}\r?\n    \}\), (_el\$\d+)\);)/,
+      (m, _full, parentEl, markerEl) => `${m}
     if (window.__mtmMeetings?.PanelBody) {
-      insert(_el$17, createComponent(Show, {
+      insert(${parentEl}, createComponent(Show, {
         get when() {
           return meetingsOpen();
         },
@@ -773,7 +772,7 @@ function patchSessionChunk(code) {
             onClosePanel: closePanel
           });
         }
-      }), _el$19);
+      }), ${markerEl});
     }`
     ],
     [
@@ -783,9 +782,9 @@ function patchSessionChunk(code) {
     ],
     [
       "SessionSidePanel aria-label & hide files panel",
-      /var _v\$5 = browserOpen\(\) \? language\.locale\(\) === "ru" \? "Браузер" : "Browser" : language\.t\("palette\.group\.files"\),([\s\S]*?)_v\$13 = !!browserShown\(\);/,
-      (_m, middle) =>
-        `var _v$5 = meetingsOpen() ? language.locale() === "ru" ? "Встречи" : "Meetings" : browserOpen() ? language.locale() === "ru" ? "Браузер" : "Browser" : language.t("palette.group.files"),${middle}_v$13 = !!(browserShown() || meetingsOpen());`
+      /var (_v\$\d*) = browserOpen\(\) \? language\.locale\(\) === "ru" \? "Браузер" : "Browser" : language\.t\("palette\.group\.files"\),([\s\S]*?)(_v\$\d*) = !!browserShown\(\);/,
+      (_m, labelVar, middle, hideVar) =>
+        `var ${labelVar} = meetingsOpen() ? language.locale() === "ru" ? "Встречи" : "Meetings" : browserOpen() ? language.locale() === "ru" ? "Браузер" : "Browser" : language.t("palette.group.files"),${middle}${hideVar} = !!(browserShown() || meetingsOpen());`
     ]
   ];
 
@@ -912,8 +911,8 @@ function patchHomeChunk(code) {
     ],
     [
       "Home Panel render Meetings body",
-      /(insert\(_el\$5, createComponent\(Show, \{\r?\n      get when\(\) \{\r?\n        return open\(\) \|\| kept\(\);\r?\n      \},)/,
-      () => `insert(_el$5, createComponent(Show, {
+      /insert\((_el\$\d+), createComponent\(Show, \{\r?\n      get when\(\) \{\r?\n        return open\(\) \|\| kept\(\);\r?\n      \},/,
+      (_m, parentEl) => `insert(${parentEl}, createComponent(Show, {
       get when() {
         return meetingsOpen() && Boolean(window.__mtmMeetings?.PanelBody);
       },
@@ -931,15 +930,15 @@ function patchHomeChunk(code) {
         });
       }
     }));
-    insert(_el$5, createComponent(Show, {
+    insert(${parentEl}, createComponent(Show, {
       get when() {
         return browserOpen() || kept() && !meetingsOpen();
       },`
     ],
     [
       "Home Panel aria-label",
-      /var _v\$3 = language\.locale\(\) === "ru" \? "Браузер" : "Browser",/,
-      () => `var _v$3 = meetingsOpen() ? language.locale() === "ru" ? "Встречи" : "Meetings" : language.locale() === "ru" ? "Браузер" : "Browser",`
+      /var (_v\$\d*) = language\.locale\(\) === "ru" \? "Браузер" : "Browser",/,
+      (_m, labelVar) => `var ${labelVar} = meetingsOpen() ? language.locale() === "ru" ? "Встречи" : "Meetings" : language.locale() === "ru" ? "Браузер" : "Browser",`
     ]
   ];
 

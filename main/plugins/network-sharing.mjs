@@ -235,11 +235,11 @@ export function transformIndexServerBridge(code, initialSessionPeers = {}) {
   }
 
   const pinned404Re =
-    /if\s*\(\s*result\.response\.status\s*===\s*404\s*\)\s*layout\.pinnedSessions\.unpin\(\s*pin\.directory\s*,\s*pin\.sessionID\s*\);/g;
+    /if\s*\(\s*result\.response\.status\s*===\s*404\s*\)\s*layout\.pinnedSessions\.unpin\(\s*(pin\d*)\.directory\s*,\s*\1\.sessionID\s*\);/g;
   if (pinned404Re.test(patched)) {
     patched = patched.replace(
       pinned404Re,
-      `if (result.response.status === 404 && (typeof window === "undefined" || window.__multitoolModIsSessionOnCurrentServer?.(pin.sessionID, pin.directory) !== false)) layout.pinnedSessions.unpin(pin.directory, pin.sessionID);`
+      `if (result.response.status === 404 && (typeof window === "undefined" || window.__multitoolModIsSessionOnCurrentServer?.($1.sessionID, $1.directory) !== false)) layout.pinnedSessions.unpin($1.directory, $1.sessionID);`
     );
     notes.push("pinnedSessions cross-host guard");
   }
@@ -301,16 +301,16 @@ export function transformIndexServerBridge(code, initialSessionPeers = {}) {
     notes.push("homeChatRows visibility filter");
 
     const pinnedSessionsRe =
-      /(const\s+pinnedSessions\s*=\s*createMemo\(\(\)\s*=>\s*\{\s*hydratedPinnedRevision\(\);[\s\S]*?return\s+uniqueSidebarSessions\(\[\.\.\.pins\.flatMap\(\(pin\)\s*=>\s*\{)/;
+      /(const\s+pinnedSessions\s*=\s*createMemo\(\(\)\s*=>\s*\{\s*hydratedPinnedRevision\(\);[\s\S]*?return\s+uniqueSidebarSessions\(\[\.\.\.pins\.flatMap\(\((pin\d*)\)\s*=>\s*\{)/;
     if (pinnedSessionsRe.test(patched)) {
       patched = patched.replace(
         pinnedSessionsRe,
-        (match) =>
+        (match, _group, pinVar) =>
           match
             .replace("hydratedPinnedRevision();", "hydratedPinnedRevision();\n    __mtmSessionVisRev();")
             .replace(
-              "pins.flatMap((pin) => {",
-              `pins.flatMap((pin) => {\n      if (typeof window !== "undefined" && window.__multitoolModIsSessionVisible?.(pin.sessionID, pin.directory) === false) return [];`
+              `pins.flatMap((${pinVar}) => {`,
+              `pins.flatMap((${pinVar}) => {\n      if (typeof window !== "undefined" && window.__multitoolModIsSessionVisible?.(${pinVar}.sessionID, ${pinVar}.directory) === false) return [];`
             )
       );
       notes.push("pinnedSessions visibility filter");
