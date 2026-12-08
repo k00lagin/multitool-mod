@@ -753,6 +753,17 @@ export function transformSidebarInboxChunk(code) {
     `      openProject: () => {\n` +
     `        command2.trigger("project.open");\n` +
     `      },\n` +
+    `      editProject: (directory) => {\n` +
+    `        if (!directory) return false;\n` +
+    `        const target =\n` +
+    `          __mtmResolveProject(directory, null) ||\n` +
+    `          projects().find((p) => pathKey(p.worktree) === pathKey(directory)) ||\n` +
+    `          layout.projects.list().find((p) => pathKey(p.worktree) === pathKey(directory));\n` +
+    `        if (!target) return false;\n` +
+    `        trackAction("project.edit.open", "sidebar");\n` +
+    `        showEditProjectDialog(target);\n` +
+    `        return true;\n` +
+    `      },\n` +
     `      openGlobalSearch: () => {\n` +
     `        command2.trigger("file.open");\n` +
     `      },\n` +
@@ -874,9 +885,32 @@ export function transformSidebarInboxChunk(code) {
 
   const archive = transformSidebarArchiveChunk(patched);
   notes.push(archive.applied ? "Sidebar archive section and actions" : "Sidebar archive anchors not found");
+  patched = archive.code;
+
+  // 6) Sidebar Inbox chat card context menu: add "Copy path" ("Копировать путь")
+  const copyRowPropsRe = /(get showDelete\(\)\s*\{\s*return !props\.level;\s*\},)/;
+  const copyMenuSlotRe = /(\}\), )(createComponent\(Show,\s*\{\s*get when\(\)\s*\{\s*return props\.showDelete;)/;
+  const copyContextSlotRe = /(sessionProps:\s*\{\s*navList:\s*currentSessions,)/;
+  if (copyRowPropsRe.test(patched) && copyMenuSlotRe.test(patched) && copyContextSlotRe.test(patched)) {
+    patched = patched
+      .replace(
+        copyRowPropsRe,
+        `$1\n    get copyPath() {\n      return props.copyPath;\n    },`
+      )
+      .replace(
+        copyMenuSlotRe,
+        `$1createComponent(Show, {\n      get when() { return props.copyPath && props.session?.directory; },\n      get children() {\n        return createComponent(CopyMenuItem, {\n          icon: "folder-copy",\n          get label() { return language.t("session.header.open.copyPath"); },\n          action: "chat.path.copy",\n          surface: "sidebar",\n          copy: () => props.copyPath(props.session),\n          onError: (error) => showToast({\n            variant: "error",\n            title: language.t("common.requestFailed"),\n            description: String(error)\n          })\n        });\n      }\n    }), $2`
+      )
+      .replace(
+        copyContextSlotRe,
+        `$1\n      get copyPath() {\n        if (__mtmInboxEnabled()) return (session) => {\n          const raw = typeof session?.directory === "string" ? session.directory : "";\n          const slash = raw.startsWith("mtm-peer://") ? raw.indexOf("/", 11) : -1;\n          const dir = slash > 11 ? raw.slice(slash + 1) : raw;\n          return navigator.clipboard.writeText(dir);\n        };\n      },`
+      );
+    notes.push("Sidebar chat context menu Copy path");
+  }
+
   return {
     applied: true,
-    code: archive.code,
+    code: patched,
     note: `Enabled Sidebar Inbox unified chat list, drafts & project palette (${notes.join(", ")})`
   };
 }

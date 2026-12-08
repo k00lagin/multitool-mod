@@ -15,28 +15,23 @@
  *   chat's project breadcrumb next to the title in the header.
  */
 
+import { createProjectIconEl, getProjectIconRevision } from "../shared/project-icons.js";
+
+export { createProjectIconEl };
+
 const FILTER_STORAGE_KEY = "mtm.sidebarInbox.projectFilter";
 const ROUTE_STORAGE_KEY = "gigatool.desktop.route";
 
 const FOLDER_SVG = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M2 4.25A1.25 1.25 0 0 1 3.25 3h2.88c.36 0 .7.16.94.44l.66.77c.24.28.58.44.94.44h4.08A1.25 1.25 0 0 1 14 5.9v5.85A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75v-7.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`;
 const FOLDER_PLUS_SVG = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M2 4.25A1.25 1.25 0 0 1 3.25 3h2.88c.36 0 .7.16.94.44l.66.77c.24.28.58.44.94.44h4.08A1.25 1.25 0 0 1 14 5.9v5.85A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75v-7.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 7v3.5M6.25 8.75h3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
-const NO_PROJECT_SVG = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.5" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.4 2.1"/></svg>`;
 const SEARCH_MINI_SVG = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><circle cx="7.25" cy="7.25" r="4.5" stroke="currentColor" stroke-width="1.4"/><path d="m10.75 10.75 2.75 2.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
 const CHECK_MINI_SVG = `<svg viewBox="0 0 12 12" width="9" height="9" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.9 8.5 9.5 3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ARROW_LEFT_SVG = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M10.25 3.75 6 8l4.25 4.25M6.25 8H13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const PARENT_UP_SVG = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><path d="M5.5 4 3 6.5 5.5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.25 6.5h6.25a3 3 0 0 1 3 3v2.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`;
 const DRAFT_PENCIL_SVG = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><path d="M8.5 3H4.25A1.75 1.75 0 0 0 2.5 4.75v7A1.75 1.75 0 0 0 4.25 13.5h7A1.75 1.75 0 0 0 13 11.75V7.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.65 2.6a1.2 1.2 0 0 1 1.7 1.7L8.2 9.45 6 10l.55-2.2 5.1-5.2Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const EDIT_PENCIL_SVG = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><path d="M11.35 2.65a1.5 1.5 0 0 1 2.12 2.12L6.2 12.04 3 13l.96-3.2 7.39-7.15Z" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const COPY_PATH_SVG = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true"><rect x="5.25" y="5.25" width="8" height="8" rx="1.6" stroke="currentColor" stroke-width="1.35"/><path d="M10.75 5.25V4a1.25 1.25 0 0 0-1.25-1.25h-5.5A1.25 1.25 0 0 0 2.75 4v5.5A1.25 1.25 0 0 0 4 10.75h1.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`;
 const CLOSE_X_SVG = `<svg data-slot="icon-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.25 4.25 11.75 11.75M11.75 4.25 4.25 11.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
-
-const BADGE_PALETTE = [
-  { bg: "rgba(99, 102, 241, 0.22)", fg: "#a5b4fc" },
-  { bg: "rgba(14, 165, 233, 0.22)", fg: "#7dd3fc" },
-  { bg: "rgba(16, 185, 129, 0.22)", fg: "#6ee7b7" },
-  { bg: "rgba(245, 158, 11, 0.22)", fg: "#fcd34d" },
-  { bg: "rgba(236, 72, 153, 0.22)", fg: "#f9a8d4" },
-  { bg: "rgba(168, 85, 247, 0.22)", fg: "#d8b4fe" },
-  { bg: "rgba(20, 184, 166, 0.22)", fg: "#5eead4" }
-];
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent || "");
 const MOD_LABEL = IS_MAC ? "⌘" : "Ctrl+";
@@ -47,59 +42,6 @@ function getLang() {
 
 function t(ru, en) {
   return getLang() === "en" ? en : ru;
-}
-
-function hashString(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function projectInitials(name) {
-  const clean = String(name || "").trim();
-  if (!clean) return "P";
-  const parts = clean.split(/[\s._-]+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  }
-  return clean.slice(0, 2).toUpperCase();
-}
-
-export function createProjectIconEl(project, size = 14) {
-  if (!project) {
-    const span = document.createElement("span");
-    span.className = "mtm-proj-icon-none";
-    span.style.width = `${size}px`;
-    span.style.height = `${size}px`;
-    span.innerHTML = NO_PROJECT_SVG;
-    return span;
-  }
-
-  if (project.icon?.url) {
-    const img = document.createElement("img");
-    img.className = "mtm-proj-icon-img";
-    img.src = project.icon.url;
-    img.alt = "";
-    img.width = size;
-    img.height = size;
-    img.style.width = `${size}px`;
-    img.style.height = `${size}px`;
-    return img;
-  }
-
-  const palette = BADGE_PALETTE[hashString(project.worktree || project.name) % BADGE_PALETTE.length];
-  const badge = document.createElement("span");
-  badge.className = "mtm-proj-icon-mono";
-  badge.style.width = `${size}px`;
-  badge.style.height = `${size}px`;
-  badge.style.background = palette.bg;
-  badge.style.color = palette.fg;
-  badge.style.fontSize = size >= 18 ? "9px" : "7.5px";
-  badge.textContent = projectInitials(project.name);
-  return badge;
 }
 
 function decodeBase64UrlSafe(slug) {
@@ -457,6 +399,151 @@ export function initSidebarInbox() {
   // New Chat Command Palette modal state
   let paletteEl = null;
 
+  // Floating context menu state (project Edit & draft Copy path)
+  let contextMenuEl = null;
+
+  function closeContextMenu() {
+    if (!contextMenuEl) return;
+    contextMenuEl.remove();
+    contextMenuEl = null;
+    document.removeEventListener("pointerdown", onContextMenuDocPointerDown, true);
+    document.removeEventListener("keydown", onContextMenuDocKeyDown, true);
+    window.removeEventListener("blur", closeContextMenu);
+    window.removeEventListener("scroll", closeContextMenu, true);
+  }
+
+  function onContextMenuDocPointerDown(ev) {
+    if (!contextMenuEl) return;
+    if (contextMenuEl.contains(ev.target)) return;
+    closeContextMenu();
+  }
+
+  function onContextMenuDocKeyDown(ev) {
+    if (!contextMenuEl) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeContextMenu();
+      return;
+    }
+    const items = [...contextMenuEl.querySelectorAll('[role="menuitem"]')];
+    if (items.length === 0) return;
+    const cur = items.indexOf(document.activeElement);
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      items[(cur + 1) % items.length].focus();
+    } else if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      items[cur <= 0 ? items.length - 1 : cur - 1].focus();
+    }
+  }
+
+  function openContextMenu({ x, y, items }) {
+    if (!Array.isArray(items) || items.length === 0) return;
+    closeContextMenu();
+    hideTooltip(true);
+    clearChatShortcutHints();
+
+    const menu = document.createElement("div");
+    menu.className = "mtm-context-menu";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("data-mtm-context-menu", "true");
+
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mtm-context-menu-item";
+      btn.setAttribute("role", "menuitem");
+      if (item.actionId) btn.setAttribute("data-mtm-context-action", item.actionId);
+
+      if (item.iconSvg) {
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "mtm-context-menu-icon";
+        iconSpan.innerHTML = item.iconSvg;
+        btn.appendChild(iconSpan);
+      }
+
+      const labelSpan = document.createElement("span");
+      labelSpan.className = "mtm-context-menu-label";
+      labelSpan.textContent = item.label;
+      btn.appendChild(labelSpan);
+
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeContextMenu();
+        item.onSelect?.();
+      });
+      menu.appendChild(btn);
+    }
+
+    document.body.appendChild(menu);
+    contextMenuEl = menu;
+
+    const edge = 8;
+    const rect = menu.getBoundingClientRect();
+    const menuW = rect.width || 180;
+    const menuH = rect.height || 40;
+    let left = Number(x) || edge;
+    let top = Number(y) || edge;
+    if (left + menuW > window.innerWidth - edge) {
+      left = Math.max(edge, left - menuW);
+    }
+    if (top + menuH > window.innerHeight - edge) {
+      top = top - menuH >= edge ? top - menuH : Math.max(edge, window.innerHeight - edge - menuH);
+    }
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+
+    document.addEventListener("pointerdown", onContextMenuDocPointerDown, true);
+    document.addEventListener("keydown", onContextMenuDocKeyDown, true);
+    window.addEventListener("blur", closeContextMenu);
+    window.addEventListener("scroll", closeContextMenu, true);
+  }
+
+  function openProjectContextMenu(project, { x, y, onBeforeAction } = {}) {
+    if (!project?.worktree) return;
+    openContextMenu({
+      x,
+      y,
+      items: [
+        {
+          actionId: "project.edit",
+          iconSvg: EDIT_PENCIL_SVG,
+          label: t("Редактировать", "Edit"),
+          onSelect: () => {
+            onBeforeAction?.();
+            getInboxBridge()?.editProject?.(project.worktree);
+          }
+        }
+      ]
+    });
+  }
+
+  function openDraftContextMenu(draft, { x, y } = {}) {
+    const rawDir = draft?.project?.worktree || draft?.decodedDir || "";
+    if (!rawDir) return;
+    const slash = rawDir.startsWith("mtm-peer://") ? rawDir.indexOf("/", 11) : -1;
+    const copyDir = slash > 11 ? rawDir.slice(slash + 1) : rawDir;
+    if (!copyDir) return;
+    openContextMenu({
+      x,
+      y,
+      items: [
+        {
+          actionId: "chat.copy-path",
+          iconSvg: COPY_PATH_SVG,
+          label: t("Копировать путь", "Copy path"),
+          onSelect: () => {
+            void navigator.clipboard?.writeText?.(copyDir)?.catch?.(() => {});
+          }
+        }
+      ]
+    });
+  }
+
   function ensureTooltipEl() {
     if (!tooltipEl) {
       tooltipEl = document.createElement("div");
@@ -716,7 +803,7 @@ export function initSidebarInbox() {
 
   function onPopoverDocPointerDown(ev) {
     if (!popoverEl) return;
-    if (popoverEl.contains(ev.target) || popoverAnchor?.contains(ev.target)) return;
+    if (popoverEl.contains(ev.target) || popoverAnchor?.contains(ev.target) || contextMenuEl?.contains(ev.target)) return;
     closeFilterPopover();
   }
 
@@ -790,7 +877,7 @@ export function initSidebarInbox() {
       }
     }
 
-    function createPopoverRow({ iconNode, label, sublabel, title, selected, onSelect }) {
+    function createPopoverRow({ iconNode, label, sublabel, title, selected, onSelect, onContextMenu }) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "mtm-inbox-popover-item";
@@ -829,6 +916,9 @@ export function initSidebarInbox() {
         ev.stopPropagation();
         onSelect();
       });
+      if (typeof onContextMenu === "function") {
+        btn.addEventListener("contextmenu", onContextMenu);
+      }
       return btn;
     }
 
@@ -902,6 +992,15 @@ export function initSidebarInbox() {
           onSelect: () => {
             setSelectedFilter(p.worktree);
             closeFilterPopover();
+          },
+          onContextMenu: (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openProjectContextMenu(p, {
+              x: ev.clientX,
+              y: ev.clientY,
+              onBeforeAction: closeFilterPopover
+            });
           }
         });
         listEl.appendChild(row);
@@ -1241,6 +1340,17 @@ export function initSidebarInbox() {
           ev.stopPropagation();
           run();
         });
+        if (row.kind === "project") {
+          el.addEventListener("contextmenu", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openProjectContextMenu(row.project, {
+              x: ev.clientX,
+              y: ev.clientY,
+              onBeforeAction: closeNewChatPalette
+            });
+          });
+        }
 
         listEl.appendChild(el);
         currentActions.push({ el, shortcutNum: row.shortcutNum || null, run });
@@ -1805,6 +1915,19 @@ export function initSidebarInbox() {
         ev.stopPropagation();
         openFilterPopover(filterBtn);
       });
+      filterBtn.addEventListener("contextmenu", (ev) => {
+        if (!selectedFilter || selectedFilter === "__none__") return;
+        const list = getInboxBridge()?.getProjects?.() || [];
+        const matched = list.find((p) => p.worktree === selectedFilter);
+        if (!matched) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        openProjectContextMenu(matched, {
+          x: ev.clientX,
+          y: ev.clientY,
+          onBeforeAction: closeFilterPopover
+        });
+      });
       topSection.appendChild(filterBtn);
       bindTooltip(filterBtn);
     }
@@ -1821,7 +1944,7 @@ export function initSidebarInbox() {
         selectedFilter === "__none__"
           ? "__none__"
           : activeProject
-            ? `${activeProject.worktree}|${activeProject.name}|${activeProject.icon?.url || ""}`
+            ? `${activeProject.worktree}|${activeProject.name}|${activeProject.icon?.url || ""}|${getProjectIconRevision(activeProject.worktree)}`
             : "__all__";
       if (iconWrap.getAttribute("data-mtm-filter-icon-key") !== iconKey) {
         iconWrap.setAttribute("data-mtm-filter-icon-key", iconKey);
@@ -1947,7 +2070,10 @@ export function initSidebarInbox() {
       }
 
       const sig = unsentDrafts
-        .map((d) => `${d.dirSlug}|${d.draftId || ""}|${d.text}|${d.project?.worktree || ""}|${d.isActive ? 1 : 0}`)
+        .map(
+          (d) =>
+            `${d.dirSlug}|${d.draftId || ""}|${d.text}|${d.project?.worktree || ""}|${d.project?.worktree ? getProjectIconRevision(d.project.worktree) : ""}|${d.isActive ? 1 : 0}`
+        )
         .join("\n");
       if (section.getAttribute("data-mtm-drafts-sig") === sig) continue;
       section.setAttribute("data-mtm-drafts-sig", sig);
@@ -2006,6 +2132,12 @@ export function initSidebarInbox() {
             openDraft();
           }
         });
+        card.addEventListener("contextmenu", (ev) => {
+          if (!d.project?.worktree && !d.decodedDir) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          openDraftContextMenu(d, { x: ev.clientX, y: ev.clientY });
+        });
 
         return card;
       });
@@ -2060,7 +2192,9 @@ export function initSidebarInbox() {
       }
 
       const key =
-        (project ? `${project.worktree}|${project.name}|${project.icon?.url || ""}` : `__none__|${noProjLabel}`) +
+        (project
+          ? `${project.worktree}|${project.name}|${project.icon?.url || ""}|${getProjectIconRevision(project.worktree)}`
+          : `__none__|${noProjLabel}`) +
         `|draft:${draft ? "1" : "0"}`;
 
       let badge = link.querySelector("[data-mtm-inbox-project]");
@@ -2163,7 +2297,7 @@ export function initSidebarInbox() {
       const worktree = project?.worktree;
       const filter = worktree ?? "__none__";
       const name = project?.name ?? noProjLabel;
-      const key = `${filter}|${name}|${project?.icon?.url || ""}`;
+      const key = `${filter}|${name}|${project?.icon?.url || ""}|${worktree ? getProjectIconRevision(worktree) : ""}`;
       let wrap = existing;
       if (!wrap) {
         wrap = document.createElement("span");
@@ -2206,6 +2340,13 @@ export function initSidebarInbox() {
           if (ev.button === 1) ev.preventDefault();
         });
         badgeBtn.addEventListener("auxclick", onBadgeClick);
+        if (worktree) {
+          badgeBtn.addEventListener("contextmenu", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openProjectContextMenu(project, { x: ev.clientX, y: ev.clientY });
+          });
+        }
 
         const sep = document.createElement("span");
         sep.className = "mtm-header-project-sep";
@@ -2237,6 +2378,7 @@ export function initSidebarInbox() {
       hideTooltip(true);
       closeFilterPopover();
       closeNewChatPalette();
+      closeContextMenu();
       chatShortcutsHeld = false;
       clearChatShortcutHints();
     }
@@ -2323,9 +2465,14 @@ export function initSidebarInbox() {
     scheduleSync();
   };
 
+  const onProjectIconsChanged = () => {
+    scheduleSync();
+  };
+
   window.addEventListener("mtm-router-ready", onRouterReady);
   window.addEventListener("mtm-inbox-projects-changed", onProjectsChanged);
   window.addEventListener("mtm-drafts-changed", onDraftsChanged);
+  window.addEventListener("mtm-project-icons-changed", onProjectIconsChanged);
 
   let configUnsub = null;
   if (api) {
@@ -2354,6 +2501,7 @@ export function initSidebarInbox() {
     hideTooltip(true);
     closeFilterPopover();
     closeNewChatPalette();
+    closeContextMenu();
     chatShortcutsHeld = false;
     clearChatShortcutHints();
     window.removeEventListener("keydown", onGlobalNewChatKeyDown, true);
@@ -2367,6 +2515,7 @@ export function initSidebarInbox() {
     window.removeEventListener("mtm-router-ready", onRouterReady);
     window.removeEventListener("mtm-inbox-projects-changed", onProjectsChanged);
     window.removeEventListener("mtm-drafts-changed", onDraftsChanged);
+    window.removeEventListener("mtm-project-icons-changed", onProjectIconsChanged);
     delete window.__multitoolModSidebarInboxInit;
   };
 }

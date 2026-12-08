@@ -17,11 +17,16 @@ const MOD_PREFIX = "/__mod__/";
 export function installProtocolHooks({ modRoot }) {
   const rendererDir = path.join(modRoot, "renderer");
   const chunkPatches = [];
+  const modRoutes = new Map();
   const patchResults = new Map();
 
   function addChunkPatch(patch) {
     // patch: { id, match: RegExp | (pathname) => boolean, transform: (code, ctx) => { code, applied, note? } }
     chunkPatches.push(patch);
+  }
+
+  function addModRoute(pathname, handler) {
+    modRoutes.set(pathname, handler);
   }
 
   function getPatchStatuses() {
@@ -81,6 +86,15 @@ export function installProtocolHooks({ modRoot }) {
       }
 
       if (url.host === "renderer" && url.pathname.startsWith(MOD_PREFIX)) {
+        const dynamicHandler = modRoutes.get(url.pathname);
+        if (dynamicHandler) {
+          try {
+            return await dynamicHandler(request, url);
+          } catch (err) {
+            console.error(`[MultiToolMod] Mod route "${url.pathname}" error:`, err);
+            return new Response("Internal Server Error", { status: 500 });
+          }
+        }
         return serveModAsset(url.pathname);
       }
 
@@ -165,6 +179,7 @@ export function installProtocolHooks({ modRoot }) {
 
   return {
     addChunkPatch,
+    addModRoute,
     getPatchStatuses
   };
 }

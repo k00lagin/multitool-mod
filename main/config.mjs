@@ -81,6 +81,17 @@ function normalizeSessionHosts(raw) {
   return out;
 }
 
+function normalizeProjectIcons(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof key !== "string" || !key.trim()) continue;
+    if (typeof value !== "string" || !value.trim()) continue;
+    out[key.trim().slice(0, 1024)] = value.trim().slice(0, 1024);
+  }
+  return out;
+}
+
 export const DEFAULT_CONFIG = Object.freeze({
   schemaVersion: 1,
   telemetry: {
@@ -150,7 +161,8 @@ export const DEFAULT_CONFIG = Object.freeze({
       peers: [],
       sessionHosts: {}
     }
-  }
+  },
+  projectIcons: {}
 });
 
 function cloneDefaults() {
@@ -248,6 +260,7 @@ function normalizeConfig(raw) {
   const targetId = typeof ms.defaultTargetId === "string" && ms.defaultTargetId.trim() ? ms.defaultTargetId.trim() : "local";
   base.sharing.multishef.defaultTargetId =
     targetId === "local" || base.sharing.multishef.peers.some((p) => p.id === targetId) ? targetId : "local";
+  base.projectIcons = normalizeProjectIcons(raw.projectIcons);
   return base;
 }
 
@@ -346,6 +359,12 @@ export function createConfigStore() {
             ? patch.sharing.multishef
             : {})
         }
+      },
+      projectIcons: {
+        ...state.projectIcons,
+        ...(patch?.projectIcons && typeof patch.projectIcons === "object" && !Array.isArray(patch.projectIcons)
+          ? patch.projectIcons
+          : {})
       }
     });
     state = next;

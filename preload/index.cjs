@@ -58,7 +58,16 @@ const modApi = {
   },
   browsePath: (inputPath) => ipcRenderer.invoke("mod:inbox:browse-path", inputPath),
   countArchivedChats: (peerIds) => ipcRenderer.invoke("mod:inbox:archive-count", peerIds),
-  openPathInExplorer: (dirPath) => ipcRenderer.invoke("mod:inbox:open-in-explorer", dirPath)
+  openPathInExplorer: (dirPath) => ipcRenderer.invoke("mod:inbox:open-in-explorer", dirPath),
+  resolveProjectIcon: (worktree, override) => ipcRenderer.invoke("mod:project-icons:resolve", { worktree, override }),
+  listProjectImages: (worktree) => ipcRenderer.invoke("mod:project-icons:list-images", worktree),
+  setProjectIcon: (worktree, iconPath) => ipcRenderer.invoke("mod:project-icons:set", { worktree, iconPath }),
+  chooseProjectIconFile: (worktree) => ipcRenderer.invoke("mod:project-icons:choose-file", worktree),
+  onProjectIconsChanged: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("mod:project-icons-changed", handler);
+    return () => ipcRenderer.removeListener("mod:project-icons-changed", handler);
+  }
 };
 
 try {
