@@ -160,8 +160,8 @@ export function createRightPanelBehaviorSettingsSection() {
     heading: { ru: "Правая панель", en: "Right panel" },
     title: { ru: "Объединённая правая панель", en: "Unified right panel" },
     description: {
-      ru: "Позволяет открывать вкладки всех типов (Браузер, Файлы, Терминал, Встречи и др.) одновременно в одной правой панели с единой кнопкой открытия возле кнопок окна.",
-      en: "Allows tabs of all types (Browser, Files, Terminal, Meetings, etc.) to stay open together in one right side panel with a single toggle button next to the window controls."
+      ru: "Позволяет открывать вкладки всех типов (Браузер, Файлы, Терминал, Встречи и др.) одновременно в одной правой панели с единой кнопкой открытия возле кнопок окна. <code>Ctrl+Alt+B</code> сворачивает и разворачивает панель.",
+      en: "Allows tabs of all types (Browser, Files, Terminal, Meetings, etc.) to stay open together in one right side panel with a single toggle button next to the window controls. <code>Ctrl+Alt+B</code> toggles the panel."
     }
   });
 }

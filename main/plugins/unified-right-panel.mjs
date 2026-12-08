@@ -161,6 +161,8 @@ function __mtmCreateRightPanelSvg() {
 
 function __MtmUnifiedPanelToggle(props) {
   const language = useLanguage();
+  const platform = usePlatform();
+  const command = useCommand();
   const memento = useMemento();
   const chat = useChatPane();
   const ru = () => language.locale() === "ru";
@@ -173,16 +175,52 @@ function __MtmUnifiedPanelToggle(props) {
       : opened()
         ? "Close right panel"
         : "Open right panel";
+  const keybindText = () => formatKeybind("mod+alt+b", language.t);
   const recording = () => __mtmMeetingsInPanel() && Boolean(memento.live.recording);
   const unread = () =>
     __mtmMeetingsInPanel() &&
     !memento.visible() &&
     memento.library.meetings.some((m) => memento.state.preferences[m.id]?.unread);
 
+  command.register(() => {
+    if (!__mtmUnifiedRightPanel() || !chat.active() || !props.view?.sidePanel?.toggle) return [];
+    return [
+      {
+        id: "rightPanel.toggle",
+        telemetry: "navigation.unified_panel.toggle",
+        title: label(),
+        category: language.t("command.category.view"),
+        keybind: "mod+alt+b",
+        onSelect: (source) => {
+          if (source === "keybind" && __mtmHasOpenBlockingDialog()) return;
+          props.view?.sidePanel?.toggle?.();
+        }
+      }
+    ];
+  });
+
+  onMount(() => {
+    const onToggleKeyDown = (event) => {
+      if (!__mtmUnifiedRightPanel() || !chat.active()) return;
+      const sidePanel = props.view?.sidePanel;
+      if (!sidePanel?.toggle) return;
+      if (!__mtmIsUnifiedRightPanelToggleShortcut(event, platform.os === "macos")) return;
+      if (__mtmHasOpenBlockingDialog()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      sidePanel.toggle();
+    };
+    window.addEventListener("keydown", onToggleKeyDown, true);
+    onCleanup(() => window.removeEventListener("keydown", onToggleKeyDown, true));
+  });
+
   const renderBtn = () =>
-    createComponent(Tooltip, {
-      get value() {
+    createComponent(TooltipKeybind, {
+      get title() {
         return label();
+      },
+      get keybind() {
+        return keybindText();
       },
       placement: "bottom",
       get children() {
@@ -2340,7 +2378,7 @@ if (typeof window !== "undefined") {
   if (!res.applied) return res;
   return {
     applied: true,
-    code: `import { subscribeUnifiedRightPanelEnabled as __subscribeMtmUnifiedRightPanel, subscribeRightPanelToggleMount as __subscribeMtmRightPanelToggleMount } from "/__mod__/plugins/unified-right-panel.js";\n${res.code}`,
+    code: `import { subscribeUnifiedRightPanelEnabled as __subscribeMtmUnifiedRightPanel, subscribeRightPanelToggleMount as __subscribeMtmRightPanelToggleMount, isUnifiedRightPanelToggleShortcut as __mtmIsUnifiedRightPanelToggleShortcut, hasOpenBlockingDialog as __mtmHasOpenBlockingDialog } from "/__mod__/plugins/unified-right-panel.js";\n${res.code}`,
     note: "Added unified right panel state, toggle button, empty picker, add menu, and mixed-tab strip"
   };
 }

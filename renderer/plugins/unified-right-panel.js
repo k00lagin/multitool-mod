@@ -166,6 +166,41 @@ export function initUnifiedRightPanel() {
     });
 }
 
+const BLOCKING_DIALOG_SELECTOR = [
+  "dialog[open]",
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[aria-modal="true"]',
+  '[data-component="dialog"]',
+  '[data-component="lightbox"]'
+].join(", ");
+
+export function isUnifiedRightPanelToggleShortcut(event, isMac = false) {
+  if (!event || event.repeat) return false;
+  if (event.code !== "KeyB") return false;
+  const mod = isMac ? Boolean(event.metaKey && !event.ctrlKey) : Boolean(event.ctrlKey && !event.metaKey);
+  return mod && Boolean(event.altKey) && !event.shiftKey;
+}
+
+export function hasOpenBlockingDialog(doc = typeof document !== "undefined" ? document : null) {
+  if (!doc || typeof doc.querySelectorAll !== "function") return false;
+  for (const el of doc.querySelectorAll(BLOCKING_DIALOG_SELECTOR)) {
+    if (!el || el.isConnected === false) continue;
+    if (el.hidden || el.hasAttribute?.("hidden") || el.hasAttribute?.("data-closed")) continue;
+    if (el.getAttribute?.("aria-hidden") === "true") continue;
+    if (el.closest?.('[hidden], [aria-hidden="true"]')) continue;
+    if (typeof getComputedStyle === "function") {
+      try {
+        const cs = getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden") continue;
+      } catch {
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
 export function isUnifiedRightPanelEnabled() {
   return enabled;
 }
