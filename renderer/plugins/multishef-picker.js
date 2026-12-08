@@ -15,8 +15,7 @@ import {
  * - On the New Chat screen ("/"), shows a compact machine picker under/inside the composer
  *   ("Этот компьютер" / connected peers). Once the chat is started, that session is bound
  *   to the selected computer and the composer picker disappears inside the chat.
- * - Remote chats display a subtle sub-row under their title in the sidebar with a server
- *   icon and the computer's name.
+ * - Sidebar chats display their computer's name and icon under the title.
  * - Virtual directories route each chat to its host through the local multiplexer.
  */
 
@@ -1114,7 +1113,8 @@ export function initMultishefPicker() {
     const legacyBadge = document.querySelector("[data-mtm-remote-badge]");
     if (legacyBadge) legacyBadge.remove();
 
-    const rows = document.querySelectorAll("[data-session-id]");
+    const rows = document.querySelectorAll('[data-component="sidebar"] [data-session-id]');
+    const localName = sharingState.deviceName || (getLang() === "en" ? "This computer" : "Этот компьютер");
     for (const row of rows) {
       const sessionId = row.getAttribute("data-session-id");
       if (!sessionId) continue;
@@ -1123,50 +1123,33 @@ export function initMultishefPicker() {
 
       const parsedLink = parseSessionRoute(link.getAttribute("href"));
       const host = getSessionHost(sessionId, parsedLink ? decodeDirectorySlug(parsedLink.dirSlug) : null);
-      const existingBadge = link.querySelector("[data-mtm-host-badge]");
-
-      if (!host) {
-        if (existingBadge) existingBadge.remove();
-        if (row.hasAttribute("data-mtm-remote-session")) row.removeAttribute("data-mtm-remote-session");
-        if (row.hasAttribute("data-mtm-remote-unavailable")) row.removeAttribute("data-mtm-remote-unavailable");
-        if (link.hasAttribute("data-mtm-remote-link")) link.removeAttribute("data-mtm-remote-link");
-        link.classList.remove("mtm-remote-session-link");
-        continue;
-      }
-
-      const available = isHostAvailable(host);
-      if (!available) {
-        if (row.getAttribute("data-mtm-remote-unavailable") !== "true") {
-          row.setAttribute("data-mtm-remote-unavailable", "true");
-        }
+      if (host && !isHostAvailable(host)) {
+        row.setAttribute("data-mtm-remote-unavailable", "true");
       } else if (row.hasAttribute("data-mtm-remote-unavailable")) {
         row.removeAttribute("data-mtm-remote-unavailable");
       }
 
-      if (row.getAttribute("data-mtm-remote-session") !== "true") {
-        row.setAttribute("data-mtm-remote-session", "true");
-      }
-      if (link.getAttribute("data-mtm-remote-link") !== "true") {
-        link.setAttribute("data-mtm-remote-link", "true");
-      }
-
-      let badge = existingBadge;
+      const kind = host?.kind ?? "local";
+      const name = host?.name ?? localName;
+      let badge = link.querySelector("[data-mtm-host-badge]");
       if (!badge) {
         badge = document.createElement("span");
         badge.className = "mtm-sidebar-host-row";
-        badge.setAttribute("data-mtm-host-badge", "true");
-        badge.innerHTML = `<span class="mtm-sidebar-host-icon">${SERVER_SVG}</span><span class="mtm-sidebar-host-name"></span>`;
-        link.appendChild(badge);
-      } else if (link.lastElementChild !== badge) {
+      }
+      if (badge.getAttribute("data-mtm-host-badge") !== kind) {
+        badge.setAttribute("data-mtm-host-badge", kind);
+        badge.innerHTML = `<span class="mtm-sidebar-host-icon">${host ? SERVER_SVG : DESKTOP_SVG}</span><span class="mtm-sidebar-host-name"></span>`;
+      }
+      if (link.lastElementChild !== badge) {
         link.appendChild(badge);
       }
 
       const nameEl = badge.querySelector(".mtm-sidebar-host-name");
-      if (nameEl && nameEl.textContent !== host.name) {
-        nameEl.textContent = host.name;
+      if (nameEl && nameEl.textContent !== name) {
+        nameEl.textContent = name;
       }
-      if (badge.title !== host.name) {
-        badge.title = host.name;
+      if (badge.title !== name) {
+        badge.title = name;
       }
     }
   }

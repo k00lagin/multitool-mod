@@ -2256,8 +2256,8 @@ html[data-mtm-unified-titlebar="true"] [data-split-main][data-side-panel-expande
   flex-shrink: 0;
 }
 
-/* Two-line remote chat row in the sidebar: brighter title on top, muted device below */
-[data-mtm-remote-link="true"] {
+/* Two-line chat row in the sidebar: brighter title on top, muted device below */
+a:has(> [data-mtm-host-badge]) {
   display: flex !important;
   flex-wrap: wrap !important;
   align-items: center !important;
@@ -2268,7 +2268,7 @@ html[data-mtm-unified-titlebar="true"] [data-split-main][data-side-panel-expande
 }
 
 /* Non-zero flex-basis forces flex-wrap to place the 100%-wide host row on a dedicated second line */
-[data-mtm-remote-link="true"] [data-row-title] {
+a:has(> [data-mtm-host-badge]) [data-row-title] {
   flex: 1 1 1px !important;
   min-width: 0 !important;
   color: var(--deslop-primary, var(--foreground)) !important;
@@ -2276,7 +2276,7 @@ html[data-mtm-unified-titlebar="true"] [data-split-main][data-side-panel-expande
   line-height: 18px !important;
 }
 
-[data-mtm-remote-link="true"] .mtm-sidebar-host-row {
+.mtm-sidebar-host-row {
   flex: 0 0 100% !important;
   width: 100%;
   max-width: 100%;
@@ -2293,7 +2293,7 @@ html[data-mtm-unified-titlebar="true"] [data-split-main][data-side-panel-expande
   letter-spacing: 0.005em;
 }
 
-[data-mtm-remote-session="true"]:is([data-selected], :has(.active)) .mtm-sidebar-host-row {
+[data-session-id]:is([data-selected], :has(.active)) .mtm-sidebar-host-row {
   color: var(--deslop-primary-60, var(--text-weak, var(--muted-foreground)));
 }
 
@@ -2303,6 +2303,11 @@ html[data-mtm-unified-titlebar="true"] [data-split-main][data-side-panel-expande
   justify-content: center;
   flex-shrink: 0;
   opacity: 0.8;
+}
+
+.mtm-sidebar-host-icon svg {
+  width: 11px;
+  height: 11px;
 }
 
 .mtm-sidebar-host-name {
@@ -2666,7 +2671,7 @@ html[data-mtm-sidebar-inbox="true"] [data-section-label]:has([data-telemetry-act
   color: var(--muted-foreground);
 }
 
-/* ---- Sidebar Chat Row: Project Line ABOVE Topic (and optional Remote Host BELOW) ---- */
+/* ---- Sidebar Chat Row: Project Above Title, Computer Below ---- */
 html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-link="true"] {
   display: flex !important;
   flex-wrap: wrap !important;
