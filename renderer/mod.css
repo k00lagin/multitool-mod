@@ -2326,6 +2326,16 @@ a:has(> [data-mtm-host-badge]) [data-row-title] {
  * Sidebar Inbox ("Сайдбар-инбокс") — Compact Bar, Project Filter, Flat List, Header Breadcrumb
  * ============================================================================ */
 
+/* Pinned top search/actions bar sitting above the scrollable chat list */
+[data-component="sidebar"] [data-sidebar-section]:has(+ [data-component="sidebar-scroll"]) {
+  flex: none;
+  padding: 8px 8px 4px 8px;
+}
+
+[data-component="sidebar"] [data-sidebar-section] + [data-component="sidebar-scroll"] {
+  padding-top: 4px !important;
+}
+
 html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-bar="true"] {
   flex-direction: row !important;
   flex-wrap: wrap;
@@ -2720,6 +2730,395 @@ html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-link="true"] .mtm-sidebar-ho
 
 html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-row="true"]:is([data-selected], :has(.active)) .mtm-inbox-project-row {
   color: var(--deslop-primary-60, var(--text-weak, var(--muted-foreground)));
+}
+
+/* ---- Sidebar Session Metadata: Top-Right Status / Activity & Bottom-Right Model Stack ---- */
+html[data-mtm-sidebar-meta="true"] [data-component="sidebar"] [data-session-id] [data-mtm-stock-status="true"] {
+  display: none !important;
+}
+
+/* Keep row content width constant and render action/pin buttons transparently in the top-right slot */
+html[data-mtm-sidebar-meta="true"] [data-component="sidebar"] [data-session-id] [data-mtm-row-actions="true"] {
+  z-index: 6;
+  top: 4px;
+  right: 5px;
+  translate: none;
+  transform: none;
+  height: 19px;
+  padding: 0;
+  gap: 2px;
+  border-radius: 6px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+html[data-mtm-sidebar-meta="true"] [data-component="sidebar"] [data-session-id] [data-mtm-row-actions="true"] :is(button, [data-component="button"], [data-component="icon-button"]) {
+  --button-height: 18px;
+  width: 18px !important;
+  height: 18px !important;
+  min-width: 18px !important;
+  min-height: 18px !important;
+  padding: 0 !important;
+  border-radius: 5px !important;
+}
+
+html[data-mtm-sidebar-meta="true"] [data-component="sidebar"] [data-session-id] [data-mtm-row-actions="true"] :is([data-component="icon"], svg) {
+  width: 12px !important;
+  height: 12px !important;
+}
+
+/* Smoothly hide top-right status and softly mask any long project name under the transparent action buttons without shifting layout */
+html[data-mtm-sidebar-meta="true"] [data-component="sidebar"] [data-session-id]:is(:hover, :focus-within, [data-menu-open]) .mtm-sidebar-status {
+  opacity: 0;
+}
+
+html[data-mtm-sidebar-meta="true"][data-mtm-sidebar-inbox="true"] [data-component="sidebar"] [data-session-id]:is(:hover, :focus-within, [data-menu-open]):not([data-renaming]) .mtm-inbox-project-row {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 54px), transparent calc(100% - 40px));
+  mask-image: linear-gradient(to right, #000 calc(100% - 54px), transparent calc(100% - 40px));
+}
+
+html[data-mtm-sidebar-meta="true"][data-mtm-sidebar-inbox="true"] [data-component="sidebar"] [data-session-id][data-mtm-has-draft="true"]:is(:hover, :focus-within, [data-menu-open]):not([data-renaming]) .mtm-inbox-project-row {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 74px), transparent calc(100% - 60px));
+  mask-image: linear-gradient(to right, #000 calc(100% - 74px), transparent calc(100% - 60px));
+}
+
+html[data-mtm-sidebar-meta="true"]:not([data-mtm-sidebar-inbox="true"]) [data-component="sidebar"] [data-session-id]:is(:hover, :focus-within, [data-menu-open]):not([data-renaming]) [data-row-title] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 54px), transparent calc(100% - 40px));
+  mask-image: linear-gradient(to right, #000 calc(100% - 54px), transparent calc(100% - 40px));
+}
+
+.mtm-sidebar-status {
+  margin-left: auto;
+  padding-left: 6px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-family: var(--font-family-sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 15px;
+  letter-spacing: 0.005em;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 90ms ease;
+}
+
+html:not([data-mtm-sidebar-inbox="true"]) .mtm-sidebar-status {
+  order: 1;
+}
+
+.mtm-sidebar-status[data-state="idle"] {
+  color: var(--deslop-primary-50, var(--text-weak, var(--muted-foreground)));
+}
+
+.mtm-sidebar-status[data-state="working"] {
+  color: var(--deslop-blue, #1a9cff);
+  font-weight: 500;
+}
+
+.mtm-sidebar-status[data-state="ready"] {
+  color: var(--deslop-green, #59e075);
+  font-weight: 500;
+}
+
+.mtm-sidebar-status[data-state="input"] {
+  color: var(--deslop-indigo, #7c89ff);
+  font-weight: 500;
+}
+
+.mtm-sidebar-status[data-state="error"] {
+  color: var(--deslop-red, #ff5558);
+  font-weight: 500;
+}
+
+.mtm-sidebar-status-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.mtm-sidebar-status-icon svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+
+/* Working squircle derived directly from stock .sidebar-working-indicator */
+.mtm-sidebar-status-icon-working {
+  background: color-mix(in srgb, currentColor 24%, transparent);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='.75' y='.75' width='14.5' height='14.5' rx='4.25' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='.75' y='.75' width='14.5' height='14.5' rx='4.25' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.mtm-sidebar-status-icon-working::before {
+  content: "";
+  position: absolute;
+  inset: -25%;
+  background: conic-gradient(currentColor 0 42%, transparent 42% 100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mtm-sidebar-status-icon-working::before {
+    animation: sidebar-working-turn 1.4s linear infinite;
+  }
+}
+
+/* Subtle title emphasis when a chat needs attention (ready/unread or waiting for input) */
+[data-component="sidebar"] [data-session-id]:is([data-mtm-session-state="ready"], [data-mtm-session-state="input"]) [data-row-title] {
+  font-weight: 600;
+}
+
+/* Bottom-right horizontally stacked model/provider icons */
+.mtm-sidebar-models {
+  --mtm-mp-mt-bg: light-dark(#2c2c2c, #e7e7e7);
+  --mtm-mp-mt-border: light-dark(rgba(255, 255, 255, 0.11), rgba(17, 17, 17, 0.10));
+  --mtm-mp-mt-fg: light-dark(#ffffff, #111111);
+  margin-left: auto;
+  padding-left: 6px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+}
+
+:root[data-color-scheme="light"] .mtm-sidebar-models {
+  --mtm-mp-mt-bg: #2c2c2c;
+  --mtm-mp-mt-border: rgba(255, 255, 255, 0.11);
+  --mtm-mp-mt-fg: #ffffff;
+}
+
+:root[data-color-scheme="dark"] .mtm-sidebar-models {
+  --mtm-mp-mt-bg: #e7e7e7;
+  --mtm-mp-mt-border: rgba(17, 17, 17, 0.10);
+  --mtm-mp-mt-fg: #111111;
+}
+
+.mtm-sidebar-model-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--deslop-primary-70, var(--foreground));
+  transition: opacity 120ms ease;
+}
+
+.mtm-sidebar-model-icon:not(:first-child) {
+  margin-left: -5px;
+  filter: drop-shadow(-1.25px 0 0.5px var(--deslop-surface, #111));
+}
+
+.mtm-sidebar-model-icon[data-depth="0"] {
+  opacity: 0.85;
+}
+
+.mtm-sidebar-model-icon[data-depth="1"] {
+  opacity: 0.44;
+}
+
+.mtm-sidebar-model-icon[data-depth="2"] {
+  opacity: 0.28;
+}
+
+.mtm-sidebar-model-icon[data-depth="3"] {
+  opacity: 0.18;
+}
+
+[data-session-id]:is([data-selected], :has(.active), :hover) .mtm-sidebar-model-icon[data-depth="0"] {
+  opacity: 0.96;
+}
+
+.mtm-sidebar-model-icon > svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+
+.mtm-sidebar-model-letter {
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  background: var(--deslop-primary-12, rgba(127, 127, 127, 0.2));
+  color: currentColor;
+  font: 600 8.5px / 1 var(--font-family-sans);
+}
+
+/* ---- Rich Hover Tooltip for Sidebar Chat Rows ---- */
+.mtm-chat-tooltip {
+  --mtm-mp-mt-bg: light-dark(#2c2c2c, #e7e7e7);
+  --mtm-mp-mt-border: light-dark(rgba(255, 255, 255, 0.11), rgba(17, 17, 17, 0.10));
+  --mtm-mp-mt-fg: light-dark(#ffffff, #111111);
+  position: fixed;
+  z-index: 10055;
+  left: 0;
+  top: 0;
+  min-width: 216px;
+  max-width: 316px;
+  padding: 11px 14px 12px;
+  border-radius: 12px;
+  background: var(--menu-surface, var(--deslop-elevation-2, #282828));
+  border: 1px solid var(--menu-border, var(--deslop-primary-12, rgba(255, 255, 255, 0.12)));
+  box-shadow: var(--menu-shadow, 0 12px 32px rgba(0, 0, 0, 0.36));
+  color: var(--deslop-primary, var(--foreground));
+  font-family: var(--font-family-sans);
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-4px);
+  transition:
+    opacity 100ms ease,
+    transform 120ms cubic-bezier(0.2, 0, 0, 1),
+    visibility 0s linear 100ms;
+}
+
+:root[data-color-scheme="light"] .mtm-chat-tooltip {
+  --mtm-mp-mt-bg: #2c2c2c;
+  --mtm-mp-mt-border: rgba(255, 255, 255, 0.11);
+  --mtm-mp-mt-fg: #ffffff;
+}
+
+:root[data-color-scheme="dark"] .mtm-chat-tooltip {
+  --mtm-mp-mt-bg: #e7e7e7;
+  --mtm-mp-mt-border: rgba(17, 17, 17, 0.10);
+  --mtm-mp-mt-fg: #111111;
+}
+
+.mtm-chat-tooltip[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0);
+  transition:
+    opacity 120ms ease,
+    transform 140ms cubic-bezier(0.2, 0, 0, 1),
+    visibility 0s;
+}
+
+.mtm-chat-tip-title {
+  margin-bottom: 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--deslop-primary, var(--foreground));
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.mtm-chat-tip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mtm-chat-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 450;
+  line-height: 16px;
+  color: var(--deslop-primary-90, var(--foreground));
+}
+
+.mtm-chat-tip-row.is-muted {
+  color: var(--deslop-primary-60, var(--text-weak, var(--muted-foreground)));
+  font-weight: 400;
+}
+
+.mtm-chat-tip-row.is-state-working {
+  color: var(--deslop-blue, #1a9cff);
+  font-weight: 500;
+}
+
+.mtm-chat-tip-row.is-state-ready {
+  color: var(--deslop-green, #59e075);
+  font-weight: 500;
+}
+
+.mtm-chat-tip-row.is-state-input {
+  color: var(--deslop-indigo, #7c89ff);
+  font-weight: 500;
+}
+
+.mtm-chat-tip-row.is-state-error {
+  color: var(--deslop-red, #ff5558);
+  font-weight: 500;
+}
+
+.mtm-chat-tip-row.is-draft {
+  color: var(--deslop-primary-70, var(--foreground));
+  font-weight: 400;
+}
+
+.mtm-chat-tip-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--deslop-primary-50, var(--text-weak, var(--muted-foreground)));
+}
+
+.mtm-chat-tip-row.is-model .mtm-chat-tip-icon {
+  color: var(--deslop-primary-80, var(--foreground));
+}
+
+.mtm-chat-tip-row.is-status:not(.is-muted) .mtm-chat-tip-icon {
+  color: currentColor;
+}
+
+.mtm-chat-tip-row.is-draft .mtm-chat-tip-icon {
+  color: #eab308;
+}
+
+.mtm-chat-tip-icon > svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.mtm-chat-tip-icon .mtm-sidebar-status-icon,
+.mtm-chat-tip-icon .mtm-sidebar-status-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.mtm-chat-tip-icon .mtm-proj-icon-img,
+.mtm-chat-tip-icon .mtm-proj-icon-mono,
+.mtm-chat-tip-icon .mtm-proj-icon-none {
+  width: 15px !important;
+  height: 15px !important;
+}
+
+.mtm-chat-tip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mtm-chat-tooltip {
+    transition: none;
+    transform: none;
+  }
 }
 
 /* ---- Chat Header: Project Breadcrumb Next to Topic ---- */

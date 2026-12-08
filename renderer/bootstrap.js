@@ -16,6 +16,7 @@ import { initMultishefPicker } from "./plugins/multishef-picker.js";
 import { initUpdateToast } from "./plugins/update-toast.js";
 import { initMiniToolbars } from "./plugins/mini-toolbars.js";
 import { initSidebarInbox } from "./plugins/sidebar-inbox.js";
+import { initSidebarMeta } from "./plugins/sidebar-meta.js";
 import { initHeaderWordmark } from "./plugins/header-wordmark.js";
 import { initUnifiedTitlebar } from "./plugins/unified-titlebar.js";
 import { initMeetingsPanel } from "./plugins/meetings-panel.js";
@@ -54,6 +55,7 @@ function bootstrapRenderer() {
   initUnifiedRightPanel();
   initQueuedInChat();
   initMultishefPicker();
+  initSidebarMeta();
 
   console.log("[MultiToolMod] Renderer initialized");
 }

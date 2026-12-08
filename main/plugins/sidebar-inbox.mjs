@@ -527,6 +527,17 @@ export function transformSidebarInboxChunk(code) {
     notes.push("SidebarBody chats Fold open");
   }
 
+  // 2b) SidebarBody: pin top search/actions SidebarSection above `sidebar-scroll` so it never scrolls with chats
+  const pinTopBarRe =
+    /(var\s+(_el\$[\w$]+)\s*=\s*_tmpl\$[\w$]+\(\),\s*(_el\$[\w$]+)\s*=\s*\2\.firstChild,\s*(_el\$[\w$]+)\s*=\s*\3\.nextSibling,\s*(_el\$[\w$]+)\s*=\s*\4\.firstChild;[\s\S]{0,420}?use\(\(el\)\s*=>\s*scroller\s*=\s*el,\s*\5\);\s*)insert\(\5,\s*(createComponent\(SidebarSection,\s*\{[\s\S]{0,2800}?createComponent\(SchedulesSidebarRow,\s*\{\}\)[\s\S]{0,120}?\}\)),\s*null\);/;
+  if (pinTopBarRe.test(patched)) {
+    patched = patched.replace(
+      pinTopBarRe,
+      (_m, prefix, _el16, _el17, el18, el19, sectionComp) => `${prefix}insert(${el18}, ${sectionComp}, ${el19});`
+    );
+    notes.push("SidebarBody pinned top search bar");
+  }
+
   // 3) Intercept `chat.new` (`mod+n`) + register `mod+shift+n` (current project) & `mod+alt+n` (no project)
   const chatNewCmdRe =
     /(\{\s*id:\s*"chat\.new",\s*telemetry:\s*"chat\.new",\s*title:\s*language\.t\("sidebar\.chat\.new"\),\s*category:\s*language\.t\("command\.category\.session"\),\s*keybind:\s*"mod\+n",\s*onSelect:\s*\(\)\s*=>\s*navigateWithSidebarReset\("\/"\)\s*\})/;

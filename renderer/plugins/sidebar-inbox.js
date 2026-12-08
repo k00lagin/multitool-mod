@@ -1396,7 +1396,7 @@ export function initSidebarInbox() {
   function findSidebarTopSections() {
     const results = [];
     for (const searchBtn of document.querySelectorAll(
-      '[data-component="sidebar"] [data-component="sidebar-scroll"] button[data-telemetry-owner="command:file.open"]'
+      '[data-component="sidebar"] button[data-telemetry-owner="command:file.open"]'
     )) {
       const topSection = searchBtn.closest("[data-sidebar-section]");
       if (!topSection) continue;
@@ -1559,10 +1559,11 @@ export function initSidebarInbox() {
     }
 
     for (const scroll of scrolls) {
-      const topBar = scroll.querySelector('[data-mtm-inbox-bar="true"]');
+      const topBarInScroll = scroll.querySelector('[data-mtm-inbox-bar="true"]');
+      const hasTopBar = Boolean(topBarInScroll || scroll.parentElement?.querySelector('[data-mtm-inbox-bar="true"]'));
       let section = scroll.querySelector("[data-mtm-inbox-drafts]");
 
-      if (!topBar || unsentDrafts.length === 0) {
+      if (!hasTopBar || unsentDrafts.length === 0) {
         if (section) section.remove();
         continue;
       }
@@ -1571,9 +1572,9 @@ export function initSidebarInbox() {
         section = document.createElement("div");
         section.className = "mtm-inbox-drafts-section";
         section.setAttribute("data-mtm-inbox-drafts", "true");
-        scroll.insertBefore(section, topBar.nextSibling);
-      } else if (section.previousElementSibling !== topBar) {
-        scroll.insertBefore(section, topBar.nextSibling);
+        scroll.insertBefore(section, topBarInScroll ? topBarInScroll.nextSibling : scroll.firstChild);
+      } else if (topBarInScroll ? section.previousElementSibling !== topBarInScroll : scroll.firstElementChild !== section) {
+        scroll.insertBefore(section, topBarInScroll ? topBarInScroll.nextSibling : scroll.firstChild);
       }
 
       const sig = unsentDrafts
@@ -1702,6 +1703,7 @@ export function initSidebarInbox() {
       }
 
       if (badge.getAttribute("data-mtm-proj-key") !== key) {
+        const existingStatus = badge.querySelector("[data-mtm-sidebar-status]");
         badge.setAttribute("data-mtm-proj-key", key);
         const nodes = [];
         if (draft) {
@@ -1715,9 +1717,10 @@ export function initSidebarInbox() {
         nameEl.className = "mtm-inbox-project-name";
         nameEl.textContent = project ? project.name : noProjLabel;
         nodes.push(nameEl);
+        if (existingStatus) nodes.push(existingStatus);
 
         badge.replaceChildren(...nodes);
-        badge.title = project ? project.worktree : noProjLabel;
+        if (badge.hasAttribute("title")) badge.removeAttribute("title");
       }
 
       // Mount/remove the delete-draft button inside the row's native hover actions container

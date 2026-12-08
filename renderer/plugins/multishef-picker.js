@@ -1137,8 +1137,10 @@ export function initMultishefPicker() {
         badge.className = "mtm-sidebar-host-row";
       }
       if (badge.getAttribute("data-mtm-host-badge") !== kind) {
+        const existingModels = badge.querySelector("[data-mtm-sidebar-models]");
         badge.setAttribute("data-mtm-host-badge", kind);
         badge.innerHTML = `<span class="mtm-sidebar-host-icon">${host ? SERVER_SVG : DESKTOP_SVG}</span><span class="mtm-sidebar-host-name"></span>`;
+        if (existingModels) badge.appendChild(existingModels);
       }
       if (link.lastElementChild !== badge) {
         link.appendChild(badge);
@@ -1148,8 +1150,8 @@ export function initMultishefPicker() {
       if (nameEl && nameEl.textContent !== name) {
         nameEl.textContent = name;
       }
-      if (badge.title !== name) {
-        badge.title = name;
+      if (badge.hasAttribute("title")) {
+        badge.removeAttribute("title");
       }
     }
   }

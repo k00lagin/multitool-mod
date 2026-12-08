@@ -14,6 +14,7 @@ import { createNetworkSharingPlugin } from "./plugins/network-sharing.mjs";
 import { createSettingsTabPlugin } from "./plugins/settings-tab.mjs";
 import { createSidebarEdgePlugin } from "./plugins/sidebar-edge.mjs";
 import { createSidebarInboxPlugin } from "./plugins/sidebar-inbox.mjs";
+import { createSidebarMetaPlugin } from "./plugins/sidebar-meta.mjs";
 import { createContextTooltipPlugin } from "./plugins/context-tooltip.mjs";
 import { createMeetingsPanelPlugin } from "./plugins/meetings-panel.mjs";
 import { createUnifiedRightPanelPlugin } from "./plugins/unified-right-panel.mjs";
@@ -62,6 +63,7 @@ export async function bootstrap(env) {
   plugins.register(createSettingsTabPlugin());
   plugins.register(createSidebarEdgePlugin());
   plugins.register(createSidebarInboxPlugin());
+  plugins.register(createSidebarMetaPlugin());
   plugins.register(createContextTooltipPlugin());
   plugins.register(createMeetingsPanelPlugin());
   plugins.register(createUnifiedRightPanelPlugin());
