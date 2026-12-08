@@ -1,6 +1,7 @@
 # MultiToolMod
 
-<img width="2239" height="1327" alt="image" src="https://github.com/user-attachments/assets/c1eb783a-0773-451d-85c8-5a47db8cb292" />
+<img width="1008" height="602" alt="image" src="https://github.com/user-attachments/assets/5f12afb3-b9ce-4c28-b0cb-70ee333f3804" />
+
 
 
 Модульный zero-touch мод-загрузчик для **MultiTool** (`@gigatool/desktop`), вдохновлённый архитектурой Vencord и Spicetify.
