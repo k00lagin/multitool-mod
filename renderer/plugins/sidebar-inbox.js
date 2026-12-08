@@ -1612,6 +1612,7 @@ export function initSidebarInbox() {
 
         const actionsWrap = document.createElement("div");
         actionsWrap.className = "mtm-inbox-draft-actions";
+        actionsWrap.setAttribute("data-mtm-row-actions", "true");
         const delBtn = createNativeDraftDeleteButton(deleteDraftLabel, () => {
           void draftsBridge?.clearDraft?.(d.dirSlug, d.rawSessionId ?? null);
         });
@@ -1630,7 +1631,7 @@ export function initSidebarInbox() {
           openDraft();
         });
         card.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
+          if (ev.target === card && (ev.key === "Enter" || ev.key === " ")) {
             ev.preventDefault();
             openDraft();
           }
