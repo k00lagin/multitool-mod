@@ -1767,6 +1767,7 @@ export function initSidebarInbox() {
 
     const bridge = getInboxBridge();
     const parsed = parseSessionHref(getCurrentRoute());
+    const noProjLabel = t("Без проекта", "No project");
     const project =
       parsed && bridge
         ? bridge.getProjectForSession?.(parsed.sessionId, parsed.directory) ||
@@ -1780,12 +1781,14 @@ export function initSidebarInbox() {
       const chrome = owner.querySelector("[data-titlebar-no-drag]");
       const titleEl = owner.querySelector('[data-slot="session-title-child"]');
 
-      if (inSplitPane || !project || !chrome || !titleEl) {
+      if (inSplitPane || !bridge || !parsed?.directory || !chrome || !titleEl) {
         if (existing) existing.remove();
         continue;
       }
 
-      const key = `${project.worktree}|${project.name}|${project.icon?.url || ""}`;
+      const filter = project?.worktree ?? "__none__";
+      const name = project?.name ?? noProjLabel;
+      const key = `${filter}|${name}|${project?.icon?.url || ""}`;
       let wrap = existing;
       if (!wrap) {
         wrap = document.createElement("span");
@@ -1801,16 +1804,16 @@ export function initSidebarInbox() {
         const badgeBtn = document.createElement("button");
         badgeBtn.type = "button";
         badgeBtn.className = "mtm-header-project-badge";
-        badgeBtn.title = project.worktree;
+        badgeBtn.title = project?.worktree ?? noProjLabel;
         badgeBtn.appendChild(createProjectIconEl(project, 15));
         const nameSpan = document.createElement("span");
         nameSpan.className = "mtm-header-project-name";
-        nameSpan.textContent = project.name;
+        nameSpan.textContent = name;
         badgeBtn.appendChild(nameSpan);
         badgeBtn.addEventListener("click", (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          setSelectedFilter(selectedFilter === project.worktree ? null : project.worktree);
+          setSelectedFilter(selectedFilter === filter ? null : filter);
         });
 
         const sep = document.createElement("span");
