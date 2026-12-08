@@ -2868,6 +2868,61 @@ html[data-mtm-sidebar-meta="true"][data-mtm-sidebar-inbox="true"] [data-componen
   mask-image: linear-gradient(to right, #000 calc(100% - 74px - var(--mtm-archive-action-space, 0px)), transparent calc(100% - 60px - var(--mtm-archive-action-space, 0px)));
 }
 
+/* Ctrl+1..9, 0 chat hotkey hints rendered in the same top-right slot as row action buttons */
+@keyframes mtm-chat-shortcut-in {
+  from {
+    opacity: 0;
+    transform: translateY(-1px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-component="sidebar"] :is([data-session-id], .mtm-inbox-draft-card)[data-mtm-chat-shortcut]::after {
+  content: attr(data-mtm-chat-shortcut);
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--deslop-primary-8, rgba(127, 127, 127, 0.16));
+  border: 1px solid var(--deslop-primary-12, rgba(127, 127, 127, 0.18));
+  color: var(--deslop-primary-70, var(--deslop-primary-60, var(--muted-foreground)));
+  font: 500 11px / 1 var(--font-family-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  animation: mtm-chat-shortcut-in 90ms ease both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-mtm-sidebar-inbox="true"] [data-component="sidebar"] :is([data-session-id], .mtm-inbox-draft-card)[data-mtm-chat-shortcut]::after {
+    animation: none;
+  }
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-component="sidebar"] :is([data-session-id], .mtm-inbox-draft-card)[data-mtm-chat-shortcut] [data-mtm-row-actions="true"],
+html[data-mtm-sidebar-inbox="true"] [data-component="sidebar"] :is([data-session-id], .mtm-inbox-draft-card)[data-mtm-chat-shortcut] .mtm-sidebar-status {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-component="sidebar"] [data-session-id][data-mtm-chat-shortcut]:not([data-renaming]) .mtm-inbox-project-row,
+html[data-mtm-sidebar-inbox="true"] [data-component="sidebar"] .mtm-inbox-draft-card[data-mtm-chat-shortcut] .mtm-inbox-draft-top {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 58px), transparent calc(100% - 44px)) !important;
+  mask-image: linear-gradient(to right, #000 calc(100% - 58px), transparent calc(100% - 44px)) !important;
+}
+
 .mtm-sidebar-status {
   margin-left: auto;
   padding-left: 6px;

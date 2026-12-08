@@ -5,8 +5,10 @@
  *   selection (`Ctrl+1..9`, `Ctrl+Alt+N` without project) and an integrated filesystem
  *   path browser (`C:\...`, `~/...`, `/...`) that can open any folder as a new project
  *   while simultaneously starting a new chat in it.
- * - Global shortcuts: `Ctrl+Shift+N` (new chat in current project) and `Ctrl+Alt+N`
- *   (new chat without project), layout-independent via `KeyboardEvent.code`.
+ * - Global shortcuts: `Ctrl+Shift+N` (new chat in current project), `Ctrl+Alt+N`
+ *   (new chat without project), and `Ctrl+1..9,0` (hold `Ctrl` to show hints in the
+ *   sidebar card actions slot and press to switch to the corresponding visible chat),
+ *   layout-independent via `KeyboardEvent.code`.
  * - Displays all saved unsent drafts (both new-chat drafts at the top of the sidebar
  *   and draft indicators on existing chat rows) with hover "Удалить черновик" (`×`).
  * - Unifies sidebar chats with project labels above each topic and displays the active
@@ -177,6 +179,191 @@ function shortParentPath(worktree) {
   if (idx <= 0) return "";
   const parent = normalized.slice(0, idx);
   return parent.length > 32 ? `…${parent.slice(-31)}` : parent;
+}
+
+const CHAT_SHORTCUT_COUNT = 10;
+const SIDEBAR_SCROLL_TOLERANCE_PX = 2;
+const BLOCKING_OVERLAY_SELECTOR = [
+  "dialog[open]",
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[aria-modal="true"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[data-component="dialog"]',
+  '[data-component="lightbox"]',
+  '[data-component="popover-content"]',
+  '[data-component="dropdown-menu-content"]',
+  '[data-component="dropdown-menu-sub-content"]',
+  '[data-component="context-menu-content"]',
+  '[data-component="context-menu-sub-content"]',
+  '[data-component="select-content"]',
+  ".mtm-mp-pop",
+  ".mtm-cmd-modal",
+  ".mtm-inbox-popover",
+  ".mtm-ms-popover",
+  ".mtm-theme-popover"
+].join(", ");
+
+export function parseChatShortcutDigit(code) {
+  if (typeof code !== "string") return -1;
+  const m = /^(?:Digit|Numpad)(\d)$/.exec(code);
+  if (!m) return -1;
+  const d = Number(m[1]);
+  return d === 0 ? 9 : d - 1;
+}
+
+export function formatChatShortcutLabel(index, isMac = IS_MAC) {
+  if (!Number.isInteger(index) || index < 0 || index >= CHAT_SHORTCUT_COUNT) return "";
+  const digit = (index + 1) % 10;
+  return `${isMac ? "⌘" : "Ctrl+"}${digit}`;
+}
+
+export function isPureChatShortcutMod(ev, isMac = IS_MAC) {
+  if (!ev) return false;
+  const mod = isMac ? Boolean(ev.metaKey && !ev.ctrlKey) : Boolean(ev.ctrlKey && !ev.metaKey);
+  return mod && !ev.altKey && !ev.shiftKey;
+}
+
+export function isChatShortcutModKey(code, isMac = IS_MAC) {
+  if (isMac) return code === "MetaLeft" || code === "MetaRight";
+  return code === "ControlLeft" || code === "ControlRight";
+}
+
+function isElementVisiblyOpen(el) {
+  if (!el || el.isConnected === false) return false;
+  if (el.hidden || el.hasAttribute?.("hidden") || el.hasAttribute?.("data-closed")) return false;
+  if (el.getAttribute?.("aria-hidden") === "true") return false;
+  if (el.closest?.('[hidden], [aria-hidden="true"]')) return false;
+  if (typeof getComputedStyle === "function") {
+    try {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return false;
+    } catch {
+    }
+  }
+  return true;
+}
+
+function isSidebarContainerVisible(el) {
+  if (!isElementVisiblyOpen(el)) return false;
+  if (typeof el.getBoundingClientRect === "function") {
+    const rect = el.getBoundingClientRect();
+    if (!rect || rect.width <= 40 || rect.height <= 40) return false;
+  }
+  return true;
+}
+
+function isBlockedFocusTarget(el) {
+  if (!el || typeof el.closest !== "function") return false;
+  return Boolean(el.closest('[data-component="terminal"], webview'));
+}
+
+export function isNormalSidebarShortcutContext({
+  target = null,
+  activeElement = typeof document !== "undefined" ? document.activeElement : null,
+  paletteEl = null,
+  popoverEl = null
+} = {}) {
+  if (paletteEl || popoverEl) return false;
+  if (isBlockedFocusTarget(target) || isBlockedFocusTarget(activeElement)) return false;
+  if (typeof document === "undefined") return false;
+
+  if (
+    document.querySelector?.(
+      '[data-component="sidebar"] [data-session-id][data-renaming], [data-component="sidebar"] [data-session-id][data-menu-open]'
+    )
+  ) {
+    return false;
+  }
+
+  for (const el of document.querySelectorAll?.(BLOCKING_OVERLAY_SELECTOR) ?? []) {
+    if (isElementVisiblyOpen(el)) return false;
+  }
+
+  return true;
+}
+
+function findVisibleSidebarScroll() {
+  if (typeof document === "undefined") return null;
+  const scrolls = [...(document.querySelectorAll?.('[data-component="sidebar"] [data-component="sidebar-scroll"]') ?? [])];
+  let fallback = null;
+  for (const scroll of scrolls) {
+    const nav =
+      scroll.closest?.('[data-component="sidebar-nav-desktop"]') ||
+      scroll.closest?.('[data-component="sidebar-nav-mobile"]') ||
+      scroll.closest?.('[data-component="sidebar"]');
+    if (!nav || !isSidebarContainerVisible(nav) || !isSidebarContainerVisible(scroll)) continue;
+    if (nav.getAttribute?.("data-component") === "sidebar-nav-desktop") return scroll;
+    if (!fallback) fallback = scroll;
+  }
+  return fallback;
+}
+
+function isNestedChildSessionRow(row) {
+  const prev = row?.parentElement?.previousElementSibling;
+  return Boolean(prev && prev.hasAttribute?.("data-session-id"));
+}
+
+function collectVisibleSidebarChatCards(getInboxBridge) {
+  const scroll = findVisibleSidebarScroll();
+  if (!scroll || typeof scroll.getBoundingClientRect !== "function") return [];
+  const containerRect = scroll.getBoundingClientRect();
+  if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) return [];
+
+  const nodes = scroll.querySelectorAll?.(".mtm-inbox-draft-card, [data-session-id]") ?? [];
+  const targets = [];
+
+  for (const el of nodes) {
+    if (targets.length >= CHAT_SHORTCUT_COUNT) break;
+    if (!isElementVisiblyOpen(el)) continue;
+    if (el.hasAttribute?.("data-renaming")) continue;
+
+    const isSession = Boolean(el.hasAttribute?.("data-session-id"));
+    if (isSession && isNestedChildSessionRow(el)) continue;
+
+    if (typeof el.getBoundingClientRect !== "function") continue;
+    const rect = el.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+    if (
+      rect.top < containerRect.top - SIDEBAR_SCROLL_TOLERANCE_PX ||
+      rect.bottom > containerRect.bottom + SIDEBAR_SCROLL_TOLERANCE_PX
+    ) {
+      continue;
+    }
+
+    if (isSession) {
+      const link = el.querySelector?.('a[href*="/session/"]') || el.querySelector?.("a");
+      const href = link?.getAttribute?.("href") || "";
+      if (!link && !href) continue;
+      targets.push({
+        el,
+        navigate: () => {
+          const bridge = getInboxBridge?.();
+          if (href && href.startsWith("/") && typeof bridge?.navigateToRoute === "function") {
+            bridge.navigateToRoute(href);
+          } else {
+            link?.click?.();
+          }
+        }
+      });
+    } else {
+      const route = el.getAttribute?.("data-mtm-draft-route") || "";
+      targets.push({
+        el,
+        navigate: () => {
+          const bridge = getInboxBridge?.();
+          if (route && route.startsWith("/") && typeof bridge?.navigateToRoute === "function") {
+            bridge.navigateToRoute(route);
+          } else {
+            el.click?.();
+          }
+        }
+      });
+    }
+  }
+
+  return targets;
 }
 
 export function initSidebarInbox() {
@@ -559,6 +746,7 @@ export function initSidebarInbox() {
     }
     closeFilterPopover();
     closeNewChatPalette();
+    clearChatShortcutHints();
     hideTooltip(true);
 
     const bridge = getInboxBridge();
@@ -805,6 +993,7 @@ export function initSidebarInbox() {
       return;
     }
     closeFilterPopover();
+    clearChatShortcutHints();
     hideTooltip(true);
 
     const bridge = getInboxBridge();
@@ -1353,43 +1542,223 @@ export function initSidebarInbox() {
 
   window.__multitoolModOpenNewChatPalette = openNewChatPalette;
 
+  // ---- Sidebar Chat Hotkey Hints & Quick Switch (Ctrl+1..9, 0) ----
+
+  let chatShortcutsHeld = false;
+  let chatShortcutCheckQueued = false;
+  const hintedShortcutEls = new Set();
+
+  function clearChatShortcutHints() {
+    for (const el of hintedShortcutEls) {
+      el.removeAttribute("data-mtm-chat-shortcut");
+    }
+    hintedShortcutEls.clear();
+  }
+
+  function syncChatShortcutHints(eventTarget = null) {
+    if (
+      !enabled ||
+      !chatShortcutsHeld ||
+      !isNormalSidebarShortcutContext({
+        target: eventTarget,
+        activeElement: document.activeElement,
+        paletteEl,
+        popoverEl
+      })
+    ) {
+      clearChatShortcutHints();
+      return [];
+    }
+
+    const targets = collectVisibleSidebarChatCards(getInboxBridge);
+    if (targets.length === 0) {
+      clearChatShortcutHints();
+      return [];
+    }
+
+    const nextEls = new Set();
+    targets.forEach((item, index) => {
+      const label = formatChatShortcutLabel(index);
+      nextEls.add(item.el);
+      if (item.el.getAttribute("data-mtm-chat-shortcut") !== label) {
+        item.el.setAttribute("data-mtm-chat-shortcut", label);
+      }
+      hintedShortcutEls.add(item.el);
+    });
+
+    for (const el of [...hintedShortcutEls]) {
+      if (!nextEls.has(el)) {
+        el.removeAttribute("data-mtm-chat-shortcut");
+        hintedShortcutEls.delete(el);
+      }
+    }
+
+    return targets;
+  }
+
+  function scheduleChatShortcutContextCheck() {
+    if (chatShortcutCheckQueued) return;
+    chatShortcutCheckQueued = true;
+    queueMicrotask(() => {
+      chatShortcutCheckQueued = false;
+      if (chatShortcutsHeld) {
+        syncChatShortcutHints();
+      }
+    });
+  }
+
+  function onGlobalNewChatKeyDown(ev) {
+    if (!enabled) return;
+    const mod = IS_MAC ? ev.metaKey : ev.ctrlKey;
+    if (!mod || ev.code !== "KeyN") return;
+
+    // Ctrl+Alt+N -> New chat without project
+    if (ev.altKey && !ev.shiftKey) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeNewChatPalette();
+      closeFilterPopover();
+      clearChatShortcutHints();
+      getInboxBridge()?.openNewChatNoProject?.();
+      return;
+    }
+
+    // Ctrl+Shift+N -> New chat in current project
+    if (ev.shiftKey && !ev.altKey) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeNewChatPalette();
+      closeFilterPopover();
+      clearChatShortcutHints();
+      getInboxBridge()?.openNewChatInCurrentProject?.();
+      return;
+    }
+
+    // Ctrl+N -> Open New Chat Command Palette
+    if (!ev.shiftKey && !ev.altKey) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openNewChatPalette();
+    }
+  }
+
+  function onChatShortcutModKeyDown(ev) {
+    if (!enabled) {
+      if (chatShortcutsHeld || hintedShortcutEls.size > 0) {
+        chatShortcutsHeld = false;
+        clearChatShortcutHints();
+      }
+      return;
+    }
+
+    if (!isPureChatShortcutMod(ev)) {
+      if (chatShortcutsHeld || hintedShortcutEls.size > 0) {
+        chatShortcutsHeld = false;
+        clearChatShortcutHints();
+      }
+      return;
+    }
+
+    if (isChatShortcutModKey(ev.code) || parseChatShortcutDigit(ev.code) >= 0) {
+      if (
+        !isNormalSidebarShortcutContext({
+          target: ev.target,
+          activeElement: document.activeElement,
+          paletteEl,
+          popoverEl
+        })
+      ) {
+        chatShortcutsHeld = false;
+        clearChatShortcutHints();
+        return;
+      }
+      chatShortcutsHeld = true;
+      syncChatShortcutHints(ev.target);
+      return;
+    }
+
+    if (chatShortcutsHeld) {
+      scheduleChatShortcutContextCheck();
+    }
+  }
+
+  function onChatShortcutModKeyUp(ev) {
+    if (!chatShortcutsHeld && hintedShortcutEls.size === 0) return;
+    if (isChatShortcutModKey(ev.code) || !isPureChatShortcutMod(ev)) {
+      chatShortcutsHeld = false;
+      clearChatShortcutHints();
+    }
+  }
+
+  function onChatShortcutActionKeyDown(ev) {
+    if (!enabled || ev.defaultPrevented || ev.repeat) return;
+    if (!isPureChatShortcutMod(ev)) return;
+    const index = parseChatShortcutDigit(ev.code);
+    if (index < 0) return;
+    if (
+      !isNormalSidebarShortcutContext({
+        target: ev.target,
+        activeElement: document.activeElement,
+        paletteEl,
+        popoverEl
+      })
+    ) {
+      return;
+    }
+
+    const targets = collectVisibleSidebarChatCards(getInboxBridge);
+    const target = targets[index];
+    if (!target) return;
+
+    ev.preventDefault();
+    ev.stopPropagation();
+    target.navigate();
+    if (chatShortcutsHeld) {
+      requestAnimationFrame(() => {
+        if (chatShortcutsHeld) syncChatShortcutHints();
+      });
+    }
+  }
+
+  function onChatShortcutCancel() {
+    chatShortcutsHeld = false;
+    clearChatShortcutHints();
+  }
+
+  function onChatShortcutVisibilityChange() {
+    if (document.hidden) onChatShortcutCancel();
+  }
+
+  function onChatShortcutFocusIn(ev) {
+    if (!chatShortcutsHeld) return;
+    if (
+      !isNormalSidebarShortcutContext({
+        target: ev.target,
+        activeElement: document.activeElement,
+        paletteEl,
+        popoverEl
+      })
+    ) {
+      chatShortcutsHeld = false;
+      clearChatShortcutHints();
+    }
+  }
+
+  function onChatShortcutScroll(ev) {
+    if (!chatShortcutsHeld) return;
+    if (!ev.target?.closest?.('[data-component="sidebar"]')) return;
+    syncChatShortcutHints();
+  }
+
   // Global keyboard shortcuts (layout-independent via `ev.code`, works on RU & EN layouts)
-  window.addEventListener(
-    "keydown",
-    (ev) => {
-      if (!enabled) return;
-      const mod = IS_MAC ? ev.metaKey : ev.ctrlKey;
-      if (!mod || ev.code !== "KeyN") return;
-
-      // Ctrl+Alt+N -> New chat without project
-      if (ev.altKey && !ev.shiftKey) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        closeNewChatPalette();
-        closeFilterPopover();
-        getInboxBridge()?.openNewChatNoProject?.();
-        return;
-      }
-
-      // Ctrl+Shift+N -> New chat in current project
-      if (ev.shiftKey && !ev.altKey) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        closeNewChatPalette();
-        closeFilterPopover();
-        getInboxBridge()?.openNewChatInCurrentProject?.();
-        return;
-      }
-
-      // Ctrl+N -> Open New Chat Command Palette
-      if (!ev.shiftKey && !ev.altKey) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        openNewChatPalette();
-      }
-    },
-    true
-  );
+  window.addEventListener("keydown", onGlobalNewChatKeyDown, true);
+  window.addEventListener("keydown", onChatShortcutModKeyDown, true);
+  window.addEventListener("keyup", onChatShortcutModKeyUp, true);
+  document.addEventListener("keydown", onChatShortcutActionKeyDown, false);
+  window.addEventListener("blur", onChatShortcutCancel);
+  document.addEventListener("visibilitychange", onChatShortcutVisibilityChange);
+  document.addEventListener("focusin", onChatShortcutFocusIn, true);
+  document.addEventListener("scroll", onChatShortcutScroll, true);
 
   // ---- Sidebar Top Action Bar ----
 
@@ -1588,6 +1957,7 @@ export function initSidebarInbox() {
         card.className = "mtm-inbox-draft-card";
         card.setAttribute("role", "button");
         card.setAttribute("tabindex", "0");
+        card.setAttribute("data-mtm-draft-route", d.targetRoute);
         if (d.isActive) card.setAttribute("data-active", "true");
 
         const topRow = document.createElement("div");
@@ -1867,6 +2237,8 @@ export function initSidebarInbox() {
       hideTooltip(true);
       closeFilterPopover();
       closeNewChatPalette();
+      chatShortcutsHeld = false;
+      clearChatShortcutHints();
     }
 
     const bars = findSidebarTopSections();
@@ -1911,6 +2283,9 @@ export function initSidebarInbox() {
     ensureSidebarDraftsSection();
     ensureSidebarProjectBadges();
     ensureHeaderProjectBreadcrumb();
+    if (enabled && chatShortcutsHeld) {
+      syncChatShortcutHints();
+    }
   }
 
   function scheduleSync() {
@@ -1936,18 +2311,23 @@ export function initSidebarInbox() {
   const observer = new MutationObserver(() => scheduleSync());
   observer.observe(document.documentElement, { childList: true, subtree: true });
 
-  window.addEventListener("mtm-router-ready", () => {
+  const onRouterReady = () => {
     attachRouterListener();
     scheduleSync();
-  });
-  window.addEventListener("mtm-inbox-projects-changed", () => {
+  };
+  const onProjectsChanged = () => {
     validateSelectedFilter();
     scheduleSync();
-  });
-  window.addEventListener("mtm-drafts-changed", () => {
+  };
+  const onDraftsChanged = () => {
     scheduleSync();
-  });
+  };
 
+  window.addEventListener("mtm-router-ready", onRouterReady);
+  window.addEventListener("mtm-inbox-projects-changed", onProjectsChanged);
+  window.addEventListener("mtm-drafts-changed", onDraftsChanged);
+
+  let configUnsub = null;
   if (api) {
     api.getConfig?.()
       .then((cfg) => {
@@ -1959,8 +2339,34 @@ export function initSidebarInbox() {
       .catch(() => {
       });
 
-    api.onConfigChanged?.((next) => {
-      setEnabled(next?.behavior?.sidebarInbox !== false);
-    });
+    configUnsub =
+      api.onConfigChanged?.((next) => {
+        setEnabled(next?.behavior?.sidebarInbox !== false);
+      }) || null;
   }
+
+  return () => {
+    observer.disconnect?.();
+    routerUnsub?.();
+    routerUnsub = null;
+    configUnsub?.();
+    configUnsub = null;
+    hideTooltip(true);
+    closeFilterPopover();
+    closeNewChatPalette();
+    chatShortcutsHeld = false;
+    clearChatShortcutHints();
+    window.removeEventListener("keydown", onGlobalNewChatKeyDown, true);
+    window.removeEventListener("keydown", onChatShortcutModKeyDown, true);
+    window.removeEventListener("keyup", onChatShortcutModKeyUp, true);
+    document.removeEventListener("keydown", onChatShortcutActionKeyDown, false);
+    window.removeEventListener("blur", onChatShortcutCancel);
+    document.removeEventListener("visibilitychange", onChatShortcutVisibilityChange);
+    document.removeEventListener("focusin", onChatShortcutFocusIn, true);
+    document.removeEventListener("scroll", onChatShortcutScroll, true);
+    window.removeEventListener("mtm-router-ready", onRouterReady);
+    window.removeEventListener("mtm-inbox-projects-changed", onProjectsChanged);
+    window.removeEventListener("mtm-drafts-changed", onDraftsChanged);
+    delete window.__multitoolModSidebarInboxInit;
+  };
 }
