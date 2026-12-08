@@ -2257,7 +2257,7 @@ html[data-mtm-unified-titlebar="true"] [data-split-main][data-side-panel-expande
 }
 
 /* Two-line chat row in the sidebar: brighter title on top, muted device below */
-a:has(> [data-mtm-host-badge]) {
+:where(html[data-mtm-sidebar-inbox="true"]) a:has(> [data-mtm-host-badge]) {
   display: flex !important;
   flex-wrap: wrap !important;
   align-items: center !important;
@@ -2268,7 +2268,7 @@ a:has(> [data-mtm-host-badge]) {
 }
 
 /* Non-zero flex-basis forces flex-wrap to place the 100%-wide host row on a dedicated second line */
-a:has(> [data-mtm-host-badge]) [data-row-title] {
+:where(html[data-mtm-sidebar-inbox="true"]) a:has(> [data-mtm-host-badge]) [data-row-title] {
   flex: 1 1 1px !important;
   min-width: 0 !important;
   color: var(--deslop-primary, var(--foreground)) !important;
@@ -2291,6 +2291,10 @@ a:has(> [data-mtm-host-badge]) [data-row-title] {
   font-weight: 400;
   line-height: 15px;
   letter-spacing: 0.005em;
+}
+
+html:not([data-mtm-sidebar-inbox="true"]) .mtm-sidebar-host-row {
+  display: none;
 }
 
 [data-session-id]:is([data-selected], :has(.active)) .mtm-sidebar-host-row {
@@ -2783,11 +2787,6 @@ html[data-mtm-sidebar-meta="true"][data-mtm-sidebar-inbox="true"] [data-componen
   mask-image: linear-gradient(to right, #000 calc(100% - 74px), transparent calc(100% - 60px));
 }
 
-html[data-mtm-sidebar-meta="true"]:not([data-mtm-sidebar-inbox="true"]) [data-component="sidebar"] [data-session-id]:is(:hover, :focus-within, [data-menu-open]):not([data-renaming]) [data-row-title] {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 54px), transparent calc(100% - 40px));
-  mask-image: linear-gradient(to right, #000 calc(100% - 54px), transparent calc(100% - 40px));
-}
-
 .mtm-sidebar-status {
   margin-left: auto;
   padding-left: 6px;
@@ -2803,10 +2802,6 @@ html[data-mtm-sidebar-meta="true"]:not([data-mtm-sidebar-inbox="true"]) [data-co
   letter-spacing: 0.005em;
   font-variant-numeric: tabular-nums;
   transition: opacity 90ms ease;
-}
-
-html:not([data-mtm-sidebar-inbox="true"]) .mtm-sidebar-status {
-  order: 1;
 }
 
 .mtm-sidebar-status[data-state="idle"] {
@@ -2870,7 +2865,7 @@ html:not([data-mtm-sidebar-inbox="true"]) .mtm-sidebar-status {
 }
 
 /* Subtle title emphasis when a chat needs attention (ready/unread or waiting for input) */
-[data-component="sidebar"] [data-session-id]:is([data-mtm-session-state="ready"], [data-mtm-session-state="input"]) [data-row-title] {
+html[data-mtm-sidebar-meta="true"] [data-component="sidebar"] [data-session-id]:is([data-mtm-session-state="ready"], [data-mtm-session-state="input"]) [data-row-title] {
   font-weight: 600;
 }
 

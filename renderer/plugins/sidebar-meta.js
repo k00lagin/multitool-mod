@@ -20,7 +20,10 @@ import {
   renderProviderIconHtml,
   resolveProviderIconKey
 } from "../shared/provider-icons.js";
+import { decodeDirectorySlug, parseSessionRoute } from "../shared/virtual-directory.js";
+import { createProjectIconEl } from "./sidebar-inbox.js";
 
+const SIDEBAR_ROW_SELECTOR = '[data-component="sidebar"] [data-session-id]';
 const MODELS_CACHE_KEY = "mtm:sidebar-session-models:v1";
 const MAX_CACHED_SESSIONS = 500;
 const MAX_STACK_ICONS = 4;
@@ -37,7 +40,6 @@ const INPUT_ICON_SVG = `<svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
 
 const ERROR_ICON_SVG = `<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="0.75" y="0.75" width="14.5" height="14.5" rx="4.25" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.55v4.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="11.6" r="0.9" fill="currentColor"/></svg>`;
 
-const TIP_NO_PROJECT_SVG = `<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="2.5" width="12" height="10" rx="2.5" stroke="currentColor" stroke-width="1.35" stroke-dasharray="2.4 2"/></svg>`;
 const TIP_DESKTOP_SVG = `<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 13.5h5M8 11v2.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`;
 const TIP_SERVER_SVG = `<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.25" y="2.25" width="11.5" height="4.75" rx="1.25" stroke="currentColor" stroke-width="1.35"/><rect x="2.25" y="9" width="11.5" height="4.75" rx="1.25" stroke="currentColor" stroke-width="1.35"/><circle cx="4.75" cy="4.6" r="0.7" fill="currentColor"/><circle cx="4.75" cy="11.4" r="0.7" fill="currentColor"/></svg>`;
 const TIP_BRANCH_SVG = `<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.7" stroke="currentColor" stroke-width="1.35"/><circle cx="4.5" cy="12.5" r="1.7" stroke="currentColor" stroke-width="1.35"/><circle cx="11.5" cy="5.5" r="1.7" stroke="currentColor" stroke-width="1.35"/><path d="M4.5 5.2v5.6M11.5 7.2c0 2.1-1.55 3.45-5.3 3.45" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`;
@@ -327,7 +329,11 @@ export function initSidebarMeta() {
   if (window.__multitoolModSidebarMetaInit) return;
   window.__multitoolModSidebarMetaInit = true;
 
-  document.documentElement.setAttribute("data-mtm-sidebar-meta", "true");
+  const api = window.multitoolMod;
+  let inboxEnabled = false;
+  let richTooltipsEnabled = true;
+  let configReceived = false;
+  let disposed = false;
 
   // Persistent models cache: sessionId -> { updatedAt, models, complete }
   const modelCache = new Map();
@@ -567,9 +573,6 @@ export function initSidebarMeta() {
 
   function renderStatusBadge(row, link, session, now, lang) {
     const state = resolveSessionState(session);
-    if (state !== "working") {
-      workingSinceMap.delete(session.id);
-    }
 
     if (row.getAttribute("data-mtm-session-state") !== state) {
       row.setAttribute("data-mtm-session-state", state);
@@ -612,7 +615,7 @@ export function initSidebarMeta() {
     return state;
   }
 
-  function renderModelsStack(link, session, lang) {
+  function renderModelsStack(link, session) {
     const hostRow = link.querySelector("[data-mtm-host-badge]");
     const models = getSessionModels(session);
     const stack = buildProviderIconStack(models, MAX_STACK_ICONS);
@@ -671,7 +674,7 @@ export function initSidebarMeta() {
     if (!sessions || sessions.size === 0) return;
     const now = Date.now();
     const lang = getLang();
-    const rows = document.querySelectorAll('[data-component="sidebar"] [data-session-id]');
+    const rows = inboxEnabled ? document.querySelectorAll(SIDEBAR_ROW_SELECTOR) : [];
     let anyWorking = false;
 
     for (const row of rows) {
@@ -692,12 +695,12 @@ export function initSidebarMeta() {
       }
     }
 
-    if (filterState === "working") {
-      syncWorkingTimer(anyWorking);
-    }
-
     if (tipVisible && tipRow) {
       updateTooltipStatusTick(now, lang);
+    }
+
+    if (filterState === "working") {
+      syncWorkingTimer(anyWorking || hasWorkingTooltip());
     }
   }
 
@@ -781,19 +784,11 @@ export function initSidebarMeta() {
     const titleFromDom = row.querySelector?.("[data-row-title]")?.textContent?.trim() || "";
     const title = session?.title || titleFromDom;
 
-    const project =
-      (session && inboxBridge?.getProjectForSession?.(sid, session.directory || null)) ||
-      (row.querySelector?.(".mtm-inbox-project-name")?.textContent?.trim()
-        ? (() => {
-            const name = row.querySelector(".mtm-inbox-project-name").textContent.trim();
-            const isNone = Boolean(row.querySelector("[data-mtm-inbox-project] .mtm-proj-icon-none"));
-            return isNone ? null : { name, worktree: "" };
-          })()
-        : null);
-
-    const hostBadge = row.querySelector?.("[data-mtm-host-badge]");
-    const hostKind = hostBadge?.getAttribute?.("data-mtm-host-badge") || "local";
-    const hostName = hostBadge?.querySelector?.(".mtm-sidebar-host-name")?.textContent?.trim() || "";
+    const link = row.querySelector('a[href*="/session/"]') || row.querySelector("a");
+    const route = parseSessionRoute(link?.getAttribute("href"));
+    const directory = (route && decodeDirectorySlug(route.dirSlug)) || session?.directory || null;
+    const project = inboxBridge?.getProjectForSession?.(sid, directory) ?? null;
+    const device = window.__multitoolModGetSessionHostDisplay?.(sid, directory);
 
     const models = session ? getSessionModels(session) : [];
     const state = resolveSessionState(session);
@@ -804,8 +799,8 @@ export function initSidebarMeta() {
       session,
       title,
       project,
-      hostName,
-      hostKind,
+      hostName: device?.name,
+      hostKind: device?.kind,
       models,
       state: statusLine.state,
       statusText: statusLine.text,
@@ -813,7 +808,7 @@ export function initSidebarMeta() {
       lang
     });
 
-    return { sid, session, data };
+    return { sid, project, data };
   }
 
   function createTooltipRowEl(iconHtmlOrNode, text, extraClass = "") {
@@ -835,28 +830,6 @@ export function initSidebarMeta() {
     rowEl.appendChild(iconWrap);
     rowEl.appendChild(textWrap);
     return rowEl;
-  }
-
-  function cloneRowProjectIcon(row, project) {
-    const domIcon = row?.querySelector?.(
-      "[data-mtm-inbox-project] .mtm-proj-icon-img, [data-mtm-inbox-project] .mtm-proj-icon-mono, [data-mtm-inbox-project] .mtm-proj-icon-none"
-    );
-    if (domIcon && typeof domIcon.cloneNode === "function") {
-      const cloned = domIcon.cloneNode(true);
-      if (cloned.style) {
-        cloned.style.width = "15px";
-        cloned.style.height = "15px";
-      }
-      return cloned;
-    }
-    if (project?.icon?.url) {
-      const img = document.createElement("img");
-      img.className = "mtm-proj-icon-img";
-      img.src = project.icon.url;
-      img.alt = "";
-      return img;
-    }
-    return TIP_NO_PROJECT_SVG;
   }
 
   function positionTooltip(row, tip) {
@@ -906,6 +879,8 @@ export function initSidebarMeta() {
       data.title,
       data.project.name,
       data.project.isNone ? "1" : "0",
+      data.project.worktree,
+      ctx.project?.icon?.url || "",
       data.host?.kind || "",
       data.host?.name || "",
       data.branch || "",
@@ -928,7 +903,7 @@ export function initSidebarMeta() {
       rowsWrap.className = "mtm-chat-tip-rows";
 
       // 1. Project
-      const projectIcon = cloneRowProjectIcon(row, data.project.isNone ? null : data.project);
+      const projectIcon = createProjectIconEl(ctx.project, 15);
       rowsWrap.appendChild(
         createTooltipRowEl(projectIcon, data.project.name, data.project.isNone ? "is-muted" : "")
       );
@@ -997,6 +972,13 @@ export function initSidebarMeta() {
     tip.classList?.add?.("is-open");
     tipVisible = true;
     positionTooltip(row, tip);
+    if (data.status.state === "working") syncWorkingTimer(true);
+  }
+
+  function hasWorkingTooltip() {
+    if (!tipVisible || !tipRow) return false;
+    const session = getHost().sessions.get(tipRow.getAttribute("data-session-id"));
+    return resolveSessionState(session) === "working";
   }
 
   function updateTooltipStatusTick(now, lang) {
@@ -1045,12 +1027,13 @@ export function initSidebarMeta() {
   function findSidebarRow(target) {
     if (!target || typeof target.closest !== "function") return null;
     if (target.closest('[data-mtm-row-actions="true"]')) return null;
-    const row = target.closest('[data-component="sidebar"] [data-session-id]');
+    const row = target.closest(SIDEBAR_ROW_SELECTOR);
     if (!row) return null;
     return row;
   }
 
   function onPointerOver(ev) {
+    if (!richTooltipsEnabled) return;
     const row = findSidebarRow(ev.target);
     if (!row) {
       if (ev.target?.closest?.('[data-mtm-row-actions="true"]')) {
@@ -1107,11 +1090,15 @@ export function initSidebarMeta() {
 
   function syncDom() {
     syncScheduled = false;
+    if (!inboxEnabled && !tipVisible) {
+      syncWorkingTimer(false);
+      return;
+    }
     const host = getHost();
     const sessions = host.sessions;
     if (!sessions) return;
 
-    const rows = document.querySelectorAll('[data-component="sidebar"] [data-session-id]');
+    const rows = inboxEnabled ? document.querySelectorAll(SIDEBAR_ROW_SELECTOR) : [];
     const now = Date.now();
     const lang = getLang();
     let anyWorking = false;
@@ -1126,10 +1113,9 @@ export function initSidebarMeta() {
 
       const state = renderStatusBadge(row, link, session, now, lang);
       if (state === "working") anyWorking = true;
-      renderModelsStack(link, session, lang);
+      renderModelsStack(link, session);
     }
 
-    syncWorkingTimer(anyWorking);
     pumpFetchQueue();
 
     if (tipVisible && tipRow) {
@@ -1139,12 +1125,41 @@ export function initSidebarMeta() {
         renderTooltipForRow(tipRow, now, lang);
       }
     }
+    syncWorkingTimer(anyWorking || hasWorkingTooltip());
   }
 
   function scheduleSync() {
-    if (syncScheduled) return;
+    if (syncScheduled || disposed) return;
     syncScheduled = true;
     requestAnimationFrame(syncDom);
+  }
+
+  function removeRowMetadata() {
+    document.documentElement.removeAttribute("data-mtm-sidebar-meta");
+    for (const row of document.querySelectorAll(SIDEBAR_ROW_SELECTOR)) {
+      row.removeAttribute("data-mtm-session-state");
+      row.querySelector("[data-mtm-sidebar-status]")?.remove();
+      row.querySelector("[data-mtm-sidebar-models]")?.remove();
+    }
+  }
+
+  function syncInboxState() {
+    const next = Boolean(window.__multitoolModInboxEnabled?.());
+    if (next === inboxEnabled) return;
+    inboxEnabled = next;
+    if (inboxEnabled) {
+      document.documentElement.setAttribute("data-mtm-sidebar-meta", "true");
+    } else {
+      removeRowMetadata();
+    }
+    scheduleSync();
+  }
+
+  function applyConfig(config) {
+    configReceived = true;
+    richTooltipsEnabled = config?.behavior?.richChatTooltips !== false;
+    if (!richTooltipsEnabled) hideTooltip(true);
+    scheduleSync();
   }
 
   // Subscribe to SolidJS session updates from main/plugins/sidebar-meta.mjs
@@ -1152,6 +1167,7 @@ export function initSidebarMeta() {
   host.onSessionUpdate = (sid) => {
     const session = host.sessions?.get(sid);
     if (session) {
+      if (resolveSessionState(session) !== "working") workingSinceMap.delete(sid);
       ingestLiveMessages(session);
     }
     scheduleSync();
@@ -1162,15 +1178,27 @@ export function initSidebarMeta() {
   const observer = new MutationObserver(() => scheduleSync());
   observer.observe(document.documentElement, { childList: true, subtree: true });
 
+  window.addEventListener?.("mtm-inbox-state-changed", syncInboxState);
+  const tooltipDataEvents = ["mtm-inbox-projects-changed", "mtm-session-visibility-changed", "mtm-drafts-changed"];
+  for (const event of tooltipDataEvents) window.addEventListener?.(event, scheduleSync);
+  const unsubscribeConfig = api?.onConfigChanged?.(applyConfig);
+  api?.getConfig?.().then((config) => {
+    if (!configReceived && !disposed) applyConfig(config);
+  }).catch(() => {});
+
   // Refresh idle relative times every 30s
   idleTickTimer = setInterval(() => {
     tickTimeLabelsOnly("idle");
   }, 30_000);
   if (typeof idleTickTimer?.unref === "function") idleTickTimer.unref();
 
-  scheduleSync();
+  syncInboxState();
 
   return () => {
+    disposed = true;
+    inboxEnabled = false;
+    removeRowMetadata();
+    unsubscribeConfig?.();
     unsubSprite();
     observer.disconnect?.();
     clearTipTimers();
@@ -1185,6 +1213,8 @@ export function initSidebarMeta() {
     document.removeEventListener?.("scroll", onImmediateHide, true);
     document.removeEventListener?.("keydown", onKeyDown, true);
     window.removeEventListener?.("blur", onImmediateHide);
+    window.removeEventListener?.("mtm-inbox-state-changed", syncInboxState);
+    for (const event of tooltipDataEvents) window.removeEventListener?.(event, scheduleSync);
     if (workingTickTimer) clearInterval(workingTickTimer);
     if (idleTickTimer) clearInterval(idleTickTimer);
     if (saveTimer) clearTimeout(saveTimer);

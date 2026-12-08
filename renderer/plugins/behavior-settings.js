@@ -110,6 +110,12 @@ export function createSidebarBehaviorSettingsSection() {
         key: "sidebarInbox",
         defaultEnabled: true,
         title: { ru: "Сайдбар-инбокс", en: "Sidebar inbox" }
+      },
+      {
+        group: "behavior",
+        key: "richChatTooltips",
+        defaultEnabled: true,
+        title: { ru: "Богатые тултипы чатов", en: "Rich chat tooltips" }
       }
     ]
   });

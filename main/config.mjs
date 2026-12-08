@@ -118,6 +118,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   behavior: {
     sidebarAutoPeek: true,
     sidebarInbox: true,
+    richChatTooltips: true,
     contextHoverTooltip: true,
     meetingsInSidePanel: true,
     unifiedRightPanel: true,
@@ -196,6 +197,9 @@ function normalizeConfig(raw) {
   }
   if (typeof raw.behavior?.sidebarInbox === "boolean") {
     base.behavior.sidebarInbox = raw.behavior.sidebarInbox;
+  }
+  if (typeof raw.behavior?.richChatTooltips === "boolean") {
+    base.behavior.richChatTooltips = raw.behavior.richChatTooltips;
   }
   if (typeof raw.behavior?.contextHoverTooltip === "boolean") {
     base.behavior.contextHoverTooltip = raw.behavior.contextHoverTooltip;

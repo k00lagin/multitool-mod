@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { registerHooks } from "node:module";
 import { transformSidebarMetaChunk } from "../main/plugins/sidebar-meta.mjs";
 import { patchModelPicker, findProviderSprite } from "../main/plugins/model-picker.mjs";
+import { initMultishefPicker } from "../renderer/plugins/multishef-picker.js";
 import {
   buildChatTooltipData,
   buildProviderIconStack,
@@ -204,7 +205,11 @@ test("transformSidebarMetaChunk patches index bundle cleanly alongside sidebar-i
   assert.match(step1.code, /data-mtm-stock-status/);
   assert.match(step1.code, /data-mtm-row-actions/);
   assert.match(step1.code, /__multitoolModSidebarMetaHost/);
-  assert.doesNotMatch(step1.code, /group-hover\/session:!pr-\[60px\]/);
+  const padding = step1.code.match(/\(__mtmRowInboxEnabled\(\) \? (\{[^}]+\}) : (\{[^}]+\})\)/);
+  assert.ok(padding, "Expected the chat row padding to follow the Inbox signal");
+  assert.doesNotMatch(padding[1], /group-hover\/session:!pr-\[60px\]/);
+  assert.match(padding[2], /group-hover\/session:!pr-\[60px\]/);
+  assert.match(padding[2], /"pr-7":\s*statusVisible\(\)/);
 
   const step2 = patchModelPicker(step1.code, { sprite });
   assert.equal(step2.applied, true, step2.note);
@@ -218,7 +223,7 @@ test("transformSidebarMetaChunk patches index bundle cleanly alongside sidebar-i
   }
 });
 
-test("initSidebarMeta renders top-right status badges and stacked bottom-right model icons in simulated DOM", async () => {
+test("sidebar chat cards and rich tooltips follow their settings independently in simulated DOM", async () => {
   class FakeEl {
     constructor(tag = "span") {
       this.tag = tag;
@@ -313,30 +318,27 @@ test("initSidebarMeta renders top-right status badges and stacked bottom-right m
     const row = new FakeEl("div");
     row.setAttribute("data-session-id", id);
     const link = new FakeEl("a");
-    link.setAttribute("href", `/abc/session/${id}`);
+    link.setAttribute("href", `/L3A/session/${id}`);
     const proj = new FakeEl("span");
     proj.setAttribute("data-mtm-inbox-project", "true");
-    const host = new FakeEl("span");
-    host.setAttribute("data-mtm-host-badge", "local");
-    const hostName = new FakeEl("span");
-    hostName.className = "mtm-sidebar-host-name";
-    hostName.textContent = "kpad";
-    host.appendChild(hostName);
     link.appendChild(proj);
-    link.appendChild(host);
     row.appendChild(link);
-    return { row, link, proj, host };
+    return { row, link, proj, get host() { return link.querySelector("[data-mtm-host-badge]"); } };
   }
 
   const rWork = makeRow("s_work");
   const rReady = makeRow("s_ready");
   const rInput = makeRow("s_input");
   const rIdle = makeRow("s_idle");
-  const rows = [rWork.row, rReady.row, rInput.row, rIdle.row];
+  const cards = [rWork, rReady, rInput, rIdle];
+  const rows = cards.map(({ row }) => row);
 
   const now = Date.now();
   const frames = [];
+  const flushFrames = () => { for (const fn of frames.splice(0)) fn(); };
   const storage = new Map();
+  let inboxEnabled = true;
+  let applyConfig;
   const prevGlobals = {
     document: globalThis.document,
     window: globalThis.window,
@@ -354,6 +356,7 @@ test("initSidebarMeta renders top-right status badges and stacked bottom-right m
       documentElement: docEl,
       body,
       createElement: (tag) => new FakeEl(tag),
+      querySelector: () => null,
       querySelectorAll: (sel) => (sel === '[data-component="sidebar"] [data-session-id]' ? rows : []),
       addEventListener: (type, fn) => {
         if (!docListeners.has(type)) docListeners.set(type, new Set());
@@ -366,9 +369,15 @@ test("initSidebarMeta renders top-right status badges and stacked bottom-right m
     const emitDoc = (type, ev) => {
       for (const fn of docListeners.get(type) ?? []) fn(ev);
     };
-    globalThis.window = {
+    globalThis.window = Object.assign(new EventTarget(), {
       innerWidth: 1280,
       innerHeight: 800,
+      multitoolMod: {
+        getConfig: async () => ({ behavior: {} }),
+        onConfigChanged: (callback) => { applyConfig = callback; },
+        getSharingState: async () => ({ deviceName: "kpad", multishef: { enabled: false } })
+      },
+      __multitoolModInboxEnabled: () => inboxEnabled,
       __multitoolModInbox: {
         getProjectForSession: (sid) => (sid === "s_ready" ? { name: "multitool-mod", worktree: "/repo/multitool-mod" } : null)
       },
@@ -445,7 +454,7 @@ test("initSidebarMeta renders top-right status badges and stacked bottom-right m
         }),
         resolveModelName: (_p, m) => m
       }
-    };
+    });
     globalThis.localStorage = {
       getItem: (k) => storage.get(k) ?? null,
       setItem: (k, v) => storage.set(k, v)
@@ -455,14 +464,16 @@ test("initSidebarMeta renders top-right status badges and stacked bottom-right m
     };
     globalThis.requestAnimationFrame = (cb) => frames.push(cb);
 
+    initMultishefPicker();
     const dispose = initSidebarMeta();
     try {
-      for (const fn of frames.splice(0)) fn();
+      flushFrames();
       // Wait for async fetchSessionMessages on s_idle
       await new Promise((r) => setTimeout(r, 20));
-      for (const fn of frames.splice(0)) fn();
+      flushFrames();
 
       assert.equal(docEl.getAttribute("data-mtm-sidebar-meta"), "true");
+      assert.equal(rReady.host.getAttribute("data-mtm-host-badge"), "local");
 
       const workStatus = rWork.proj.querySelector("[data-mtm-sidebar-status]");
       assert.equal(workStatus.getAttribute("data-state"), "working");
@@ -519,6 +530,46 @@ test("initSidebarMeta renders top-right status badges and stacked bottom-right m
       // Escape closes tooltip immediately
       emitDoc("keydown", { key: "Escape" });
       assert.equal(tip.getAttribute("data-open"), "false");
+
+      applyConfig({ behavior: { richChatTooltips: false } });
+      emitDoc("pointerover", { target: rReady.link });
+      await new Promise((r) => setTimeout(r, 290));
+      assert.equal(tip.getAttribute("data-open"), "false");
+      assert.equal(rReady.proj.querySelector("[data-mtm-sidebar-status]"), readyStatus);
+      assert.equal(rReady.host.querySelector("[data-mtm-sidebar-models]"), readyModels);
+
+      inboxEnabled = false;
+      window.dispatchEvent(new Event("mtm-inbox-state-changed"));
+      flushFrames();
+      assert.equal(docEl.hasAttribute("data-mtm-sidebar-meta"), false);
+      for (const { row, proj, host } of cards) {
+        assert.equal(row.hasAttribute("data-mtm-session-state"), false);
+        assert.equal(row.querySelector("[data-mtm-sidebar-status]"), null);
+        assert.equal(row.querySelector("[data-mtm-sidebar-models]"), null);
+        assert.equal(host, null);
+        proj.remove();
+      }
+
+      applyConfig({ behavior: { richChatTooltips: true } });
+      emitDoc("pointerover", { target: rReady.link });
+      await new Promise((r) => setTimeout(r, 290));
+      assert.equal(tip.getAttribute("data-open"), "true");
+      tipTexts.length = 0;
+      walkTexts(tip);
+      for (const text of ["multitool-mod", "kpad", "claude-sonnet-4-6", "Ответ готов · не прочитано"]) {
+        assert.ok(tipTexts.includes(text), `Expected ${text} in the tooltip with Inbox disabled`);
+      }
+      applyConfig({ behavior: { richChatTooltips: false } });
+      assert.equal(tip.getAttribute("data-open"), "false");
+      flushFrames();
+
+      inboxEnabled = true;
+      for (const { link, proj } of cards) link.appendChild(proj);
+      window.dispatchEvent(new Event("mtm-inbox-state-changed"));
+      flushFrames();
+      assert.equal(docEl.getAttribute("data-mtm-sidebar-meta"), "true");
+      assert.ok(rReady.proj.querySelector("[data-mtm-sidebar-status]"));
+      assert.ok(rReady.host.querySelector("[data-mtm-sidebar-models]"));
     } finally {
       dispose?.();
     }

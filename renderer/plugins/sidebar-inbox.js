@@ -66,7 +66,7 @@ function projectInitials(name) {
   return clean.slice(0, 2).toUpperCase();
 }
 
-function createProjectIconEl(project, size = 14) {
+export function createProjectIconEl(project, size = 14) {
   if (!project) {
     const span = document.createElement("span");
     span.className = "mtm-proj-icon-none";

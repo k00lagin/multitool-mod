@@ -218,6 +218,11 @@ export function initMultishefPicker() {
     };
   }
 
+  function getHostDisplay(host) {
+    const localName = sharingState.deviceName || (getLang() === "en" ? "This computer" : "Этот компьютер");
+    return { kind: host?.kind ?? "local", name: host?.name ?? localName };
+  }
+
   function scopeChatRoute(route) {
     return scopeSessionRoute(route, (directory, id) => makeVirtualDir(getSessionHost(id, directory)?.peerId, directory));
   }
@@ -508,6 +513,8 @@ export function initMultishefPicker() {
     const host = getSessionHost(sessionId);
     return host?.peerId || (sharingStateLoaded ? null : undefined);
   };
+  window.__multitoolModGetSessionHostDisplay = (sessionId, directory) =>
+    getHostDisplay(getSessionHost(sessionId, directory));
 
   // Exposed for `home-*.js` chunk patch: reactive New Chat target peer without switching server.key
   window.__multitoolModGetHomeTargetPeer = () => {
@@ -1114,7 +1121,7 @@ export function initMultishefPicker() {
     if (legacyBadge) legacyBadge.remove();
 
     const rows = document.querySelectorAll('[data-component="sidebar"] [data-session-id]');
-    const localName = sharingState.deviceName || (getLang() === "en" ? "This computer" : "Этот компьютер");
+    const inboxEnabled = Boolean(window.__multitoolModInboxEnabled?.());
     for (const row of rows) {
       const sessionId = row.getAttribute("data-session-id");
       if (!sessionId) continue;
@@ -1129,9 +1136,13 @@ export function initMultishefPicker() {
         row.removeAttribute("data-mtm-remote-unavailable");
       }
 
-      const kind = host?.kind ?? "local";
-      const name = host?.name ?? localName;
       let badge = link.querySelector("[data-mtm-host-badge]");
+      if (!inboxEnabled) {
+        badge?.remove();
+        continue;
+      }
+
+      const { kind, name } = getHostDisplay(host);
       if (!badge) {
         badge = document.createElement("span");
         badge.className = "mtm-sidebar-host-row";
@@ -1181,6 +1192,7 @@ export function initMultishefPicker() {
     attachRouterListener();
     scheduleSync();
   });
+  window.addEventListener("mtm-inbox-state-changed", scheduleSync);
 
   function applyIncomingSharingState(next) {
     if (!next) return;

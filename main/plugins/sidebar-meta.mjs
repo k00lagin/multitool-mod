@@ -56,7 +56,8 @@ export function transformSidebarMetaChunk(code, { sprite } = {}) {
   );
   patched = patched.replace(
     SESSION_ITEM_ROW_PAD_RE,
-    (_m, open, shortcutEntry, close) => `${open}${shortcutEntry.trimStart()}${close}`
+    (stockPadding, open, shortcutEntry, close) =>
+      `(__mtmRowInboxEnabled() ? ${open}${shortcutEntry.trimStart()}${close} : ${stockPadding})`
   );
   notes.push("SessionItem overlay actions (no shift)");
 
@@ -64,7 +65,14 @@ export function transformSidebarMetaChunk(code, { sprite } = {}) {
 
   patched = patched.replace(
     SESSION_ITEM_HEAD_RE,
-    (_m, head) => `${head}\n  const __mtmGlobalSDK = useGlobalSDK();`
+    (_m, head) =>
+      `const [__mtmRowInboxEnabled, __mtmSetRowInboxEnabled] = createSignal(false);\n` +
+      `if (typeof window !== "undefined") {\n` +
+      `  const syncRowInbox = () => __mtmSetRowInboxEnabled(Boolean(window.__multitoolModInboxEnabled?.()));\n` +
+      `  window.addEventListener("mtm-inbox-state-changed", syncRowInbox);\n` +
+      `  syncRowInbox();\n` +
+      `}\n` +
+      `${head}\n  const __mtmGlobalSDK = useGlobalSDK();`
   );
 
   patched = patched.replace(
