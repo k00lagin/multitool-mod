@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { shell } from "electron";
+import { transformSidebarArchiveChunk } from "./sidebar-archive.mjs";
 
 const MAX_BROWSE_ENTRIES = 120;
 
@@ -871,9 +872,11 @@ export function transformSidebarInboxChunk(code) {
     notes.push("SidebarContent onOpenHome palette");
   }
 
+  const archive = transformSidebarArchiveChunk(patched);
+  notes.push(archive.applied ? "Sidebar archive section and actions" : "Sidebar archive anchors not found");
   return {
     applied: true,
-    code: patched,
+    code: archive.code,
     note: `Enabled Sidebar Inbox unified chat list, drafts & project palette (${notes.join(", ")})`
   };
 }

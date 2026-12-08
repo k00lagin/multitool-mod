@@ -515,6 +515,11 @@ export function initMultishefPicker() {
   };
   window.__multitoolModGetSessionHostDisplay = (sessionId, directory) =>
     getHostDisplay(getSessionHost(sessionId, directory));
+  window.__multitoolModGetArchivePeers = () => {
+    const sharing = sharingState?.multishef;
+    if (!sharing?.enabled || !getServerApi()?.isLocal?.()) return [];
+    return (sharing.peers ?? []).filter((peer) => peer.live?.status === "online").map((peer) => peer.id);
+  };
 
   // Exposed for `home-*.js` chunk patch: reactive New Chat target peer without switching server.key
   window.__multitoolModGetHomeTargetPeer = () => {

@@ -199,6 +199,10 @@ test("transformSidebarMetaChunk patches index bundle cleanly alongside sidebar-i
   const step0 = transformSidebarInboxChunk(bundle.code);
   assert.equal(step0.applied, true, step0.note);
   assert.match(step0.note, /SidebarBody pinned top search bar/);
+  assert.match(step0.note, /Sidebar archive section and actions/);
+  assert.match(step0.code, /insert\(\w[\w$]*, \(\) => props\.renderArchive\?\.\(\), null\);/);
+  assert.match(step0.code, /props\.archiveSession; \},\s*children: \(archive\) => createComponent\(DropdownMenu\.Item/);
+  assert.match(step0.code, /props\.togglePinned\?\.\(props\.session\);[\s\S]{0,750}?"data-mtm-archive-action"/);
 
   const step1 = transformSidebarMetaChunk(step0.code, { sprite });
   assert.equal(step1.applied, true, step1.note);

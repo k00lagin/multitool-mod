@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
 import { createMultihostMultiplexer } from "../main/network/multiplexer.mjs";
+import { ARCHIVE_PEER_HEADER } from "../renderer/shared/sidebar-archive.js";
 
 async function startServer(handler) {
   const server = http.createServer(handler);
@@ -26,6 +27,7 @@ async function startServer(handler) {
 
 test("multiplexer preserves Access-Control-Expose-Headers while stripping other upstream CORS headers", async (t) => {
   const rendererOrigin = "oc://renderer";
+  const remoteRequests = [];
 
   const localSidecar = await startServer((req, res) => {
     res.writeHead(200, {
@@ -43,6 +45,9 @@ test("multiplexer preserves Access-Control-Expose-Headers while stripping other 
   t.after(() => localSidecar.close());
 
   const remotePeer = await startServer((req, res) => {
+    if (req.url.startsWith("/experimental/session")) {
+      remoteRequests.push({ url: req.url, directory: req.headers["x-opencode-directory"], peer: req.headers[ARCHIVE_PEER_HEADER] });
+    }
     res.writeHead(200, {
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": "*",
@@ -100,4 +105,29 @@ test("multiplexer preserves Access-Control-Expose-Headers while stripping other 
   assert.equal(remoteRes.headers.get("access-control-allow-credentials"), null);
   const rewritten = await remoteRes.json();
   assert.equal(rewritten[0].directory, "mtm-peer://peer-1//srv/project");
+
+  const archivePath = "/experimental/session?onlyArchived=true&cursor=page-2";
+  const archive = await fetch(`${url}${archivePath}`, {
+    headers: {
+      Origin: rendererOrigin,
+      Authorization: auth,
+      "X-Opencode-Directory": "/local/project",
+      [ARCHIVE_PEER_HEADER]: "peer-1"
+    }
+  });
+  assert.equal(archive.status, 200);
+  assert.equal(archive.headers.get("x-next-page-cursor"), "page-2");
+  assert.equal((await archive.json())[0].directory, "mtm-peer://peer-1//srv/project");
+  assert.deepEqual(remoteRequests.at(-1), { url: archivePath, directory: undefined, peer: undefined });
+
+  const active = await fetch(`${url}/experimental/session?onlyArchived=false`, {
+    headers: { Authorization: auth, [ARCHIVE_PEER_HEADER]: "peer-1" }
+  });
+  assert.deepEqual(await active.json(), [{ info: { id: "msg_1" } }]);
+
+  const unknownPeer = await fetch(`${url}${archivePath}`, {
+    headers: { Authorization: auth, [ARCHIVE_PEER_HEADER]: "unknown" }
+  });
+  assert.equal(unknownPeer.status, 503);
+  assert.equal(remoteRequests.length, 2);
 });

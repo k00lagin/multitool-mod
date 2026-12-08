@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { makeVirtualDir, parseVirtualDir, VIRTUAL_DIR_PREFIX } from "../../renderer/shared/virtual-directory.js";
+import { ARCHIVE_PEER_HEADER } from "../../renderer/shared/sidebar-archive.js";
 
 const SSE_HEARTBEAT_INTERVAL_MS = 8_000;
 const PEER_SSE_INACTIVITY_TIMEOUT_MS = 35_000;
@@ -157,7 +158,7 @@ function setCorsHeaders(res, origin) {
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD");
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Authorization, Content-Type, X-Opencode-Directory, X-Opencode-Workspace, X-MultiTool-Direct, Cache-Control, Last-Event-ID, Accept"
+    `Authorization, Content-Type, X-Opencode-Directory, X-Opencode-Workspace, X-MultiTool-Direct, Cache-Control, Last-Event-ID, Accept, ${ARCHIVE_PEER_HEADER}`
   );
 }
 
@@ -756,6 +757,11 @@ export function createMultihostMultiplexer({
   }
 
   function resolveRequestTarget(req, url) {
+    const archivePeer = req.headers[ARCHIVE_PEER_HEADER];
+    if (archivePeer && req.method === "GET" && url.pathname === "/experimental/session" && url.searchParams.get("onlyArchived") === "true") {
+      const peer = isMultishefEnabled?.() && findPeerByIdOrUrl(archivePeer, null);
+      return peer ? { peer } : null;
+    }
     const rawDir = url.searchParams.get("directory") || decodeDirectoryHeader(req.headers["x-opencode-directory"]);
     const enabled = Boolean(isMultishefEnabled?.());
     if (rawDir.startsWith(VIRTUAL_DIR_PREFIX)) {
@@ -806,6 +812,10 @@ export function createMultihostMultiplexer({
     delete headers.referer;
     delete headers.authorization;
     delete headers["x-multitool-direct"];
+    if (headers[ARCHIVE_PEER_HEADER] && peer && url.pathname === "/experimental/session") {
+      delete headers["x-opencode-directory"];
+    }
+    delete headers[ARCHIVE_PEER_HEADER];
     const auth = peer ? buildBasicAuth("opencode", peer.token) : buildBasicAuth(connection.username, connection.password);
     if (auth) headers.authorization = auth;
     if (peer) headers["x-multitool-direct"] = "1";

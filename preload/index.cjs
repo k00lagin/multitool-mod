@@ -57,6 +57,7 @@ const modApi = {
     return () => ipcRenderer.removeListener("mod:sharing-state", handler);
   },
   browsePath: (inputPath) => ipcRenderer.invoke("mod:inbox:browse-path", inputPath),
+  countArchivedChats: (peerIds) => ipcRenderer.invoke("mod:inbox:archive-count", peerIds),
   openPathInExplorer: (dirPath) => ipcRenderer.invoke("mod:inbox:open-in-explorer", dirPath)
 };
 

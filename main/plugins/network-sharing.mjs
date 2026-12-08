@@ -11,6 +11,7 @@ import {
   parseDirectConnectionInput
 } from "../network/endpoints.mjs";
 import { createMultihostMultiplexer } from "../network/multiplexer.mjs";
+import { ARCHIVE_COUNT_PATH, countLocalArchivedChats } from "../network/archive-count.mjs";
 import { makeVirtualDir } from "../../renderer/shared/virtual-directory.js";
 
 const RENDERER_ORIGIN = "oc://renderer";
@@ -547,6 +548,11 @@ export function createNetworkSharingPlugin() {
       async function handleDirectApi(req, res, parsedUrl) {
         const pathname = parsedUrl.pathname;
         const method = (req.method || "GET").toUpperCase();
+
+        if (method === "GET" && pathname === ARCHIVE_COUNT_PATH) {
+          const total = await countLocalArchivedChats().catch(() => null);
+          return sendJson(req, res, total === null ? 503 : 200, { total });
+        }
 
         // Shef strategy: GET /api/v1/multitool/connection
         if (method === "GET" && pathname === "/api/v1/multitool/connection") {
@@ -1259,6 +1265,29 @@ export function createNetworkSharingPlugin() {
 
       // IPC endpoints for Sharing settings tab and MultiShef new-chat picker
       ipc.handleMod("mod:sharing:get-state", () => buildStateSnapshot());
+
+      ipc.handleMod("mod:inbox:archive-count", async (_event, peerIds) => {
+        const sharing = config.get().sharing.multishef;
+        const requested = new Set(Array.isArray(peerIds) ? peerIds : []);
+        const peers = sharing.enabled ? sharing.peers.filter((peer) => requested.has(peer.id)) : [];
+        const counts = [countLocalArchivedChats().catch(() => null)];
+        for (const peer of peers) {
+          counts.push(fetch(new URL(ARCHIVE_COUNT_PATH, peer.url), {
+            headers: buildPeerAuthHeaders(peer.token),
+            signal: AbortSignal.timeout(PEER_BACKGROUND_PROBE_TIMEOUT_MS),
+            redirect: "error"
+          }).then(async (response) => {
+            if (!response.ok) return null;
+            const { total } = await response.json();
+            return Number.isSafeInteger(total) && total >= 0 ? total : null;
+          }).catch(() => null));
+        }
+        const results = await Promise.all(counts);
+        return {
+          total: results.reduce((sum, count) => sum + (count ?? 0), 0),
+          complete: results.every((count) => count !== null) && peers.length === requested.size
+        };
+      });
 
       ipc.handleMod("mod:sharing:refresh-endpoints", () => broadcastState({ forceEndpoints: true }));
 

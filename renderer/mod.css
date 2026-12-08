@@ -2729,6 +2729,94 @@ html[data-mtm-sidebar-inbox="true"] [data-mtm-inbox-row="true"]:is([data-selecte
   color: var(--deslop-primary-60, var(--text-weak, var(--muted-foreground)));
 }
 
+[data-component="sidebar-scroll"] > [data-mtm-archive-section] {
+  flex: none;
+  overflow-anchor: none;
+}
+
+[data-component="sidebar-scroll"] > [data-mtm-archive-section]:not([data-expanded]) {
+  margin-block-start: auto;
+}
+
+[data-mtm-archive-toggle] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding-inline: 8px;
+  gap: 8px;
+  border-radius: 8px;
+  color: var(--deslop-primary-60, var(--text-weak));
+  text-align: start;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+[data-mtm-archive-toggle]:is(:hover, :focus-visible) {
+  color: var(--text-strong);
+}
+
+[data-mtm-archive-toggle]:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+}
+
+[data-mtm-archive-count] {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+[data-mtm-archive-chevron] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  transition: transform 150ms ease;
+}
+
+[data-mtm-archive-toggle][aria-expanded="false"] [data-mtm-archive-chevron] {
+  transform: rotate(-90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-mtm-archive-chevron] { transition: none; }
+}
+
+[data-mtm-archive-row] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 5px 0 8px;
+  gap: 4px;
+  border-radius: 10px;
+}
+
+[data-mtm-archive-row] > a {
+  flex: 1;
+  min-width: 0;
+  padding-block: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-strong);
+}
+
+[data-mtm-archive-status] {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--text-weak);
+}
+
+html[data-mtm-sidebar-inbox="true"] [data-session-id]:has([data-mtm-archive-action]) {
+  --mtm-archive-action-space: 20px;
+}
+
+html[data-mtm-sidebar-inbox="true"]:not([data-mtm-sidebar-meta="true"]) [data-session-id] > :has(> [data-mtm-row-actions].opacity-100 [data-mtm-archive-action]),
+html[data-mtm-sidebar-inbox="true"]:not([data-mtm-sidebar-meta="true"]) [data-session-id]:is(:hover, :focus-within, [data-menu-open]) > :has(> [data-mtm-row-actions] [data-mtm-archive-action]) {
+  padding-right: 82px !important;
+}
+
 /* ---- Sidebar Session Metadata: Top-Right Status / Activity & Bottom-Right Model Stack ---- */
 html[data-mtm-sidebar-meta="true"] [data-component="sidebar"] [data-session-id] [data-mtm-stock-status="true"] {
   display: none !important;
@@ -2771,13 +2859,13 @@ html[data-mtm-sidebar-meta="true"] [data-component="sidebar"] [data-session-id]:
 }
 
 html[data-mtm-sidebar-meta="true"][data-mtm-sidebar-inbox="true"] [data-component="sidebar"] [data-session-id]:is(:hover, :focus-within, [data-menu-open]):not([data-renaming]) .mtm-inbox-project-row {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 54px), transparent calc(100% - 40px));
-  mask-image: linear-gradient(to right, #000 calc(100% - 54px), transparent calc(100% - 40px));
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 54px - var(--mtm-archive-action-space, 0px)), transparent calc(100% - 40px - var(--mtm-archive-action-space, 0px)));
+  mask-image: linear-gradient(to right, #000 calc(100% - 54px - var(--mtm-archive-action-space, 0px)), transparent calc(100% - 40px - var(--mtm-archive-action-space, 0px)));
 }
 
 html[data-mtm-sidebar-meta="true"][data-mtm-sidebar-inbox="true"] [data-component="sidebar"] [data-session-id][data-mtm-has-draft="true"]:is(:hover, :focus-within, [data-menu-open]):not([data-renaming]) .mtm-inbox-project-row {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 74px), transparent calc(100% - 60px));
-  mask-image: linear-gradient(to right, #000 calc(100% - 74px), transparent calc(100% - 60px));
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 74px - var(--mtm-archive-action-space, 0px)), transparent calc(100% - 60px - var(--mtm-archive-action-space, 0px)));
+  mask-image: linear-gradient(to right, #000 calc(100% - 74px - var(--mtm-archive-action-space, 0px)), transparent calc(100% - 60px - var(--mtm-archive-action-space, 0px)));
 }
 
 .mtm-sidebar-status {
