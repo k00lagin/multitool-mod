@@ -20,6 +20,7 @@ import { createUnifiedRightPanelPlugin } from "./plugins/unified-right-panel.mjs
 import { createQueuedInChatPlugin } from "./plugins/queued-in-chat.mjs";
 import { createModelPickerPlugin } from "./plugins/model-picker.mjs";
 import { createModelsCatalogPlugin } from "./plugins/models-catalog.mjs";
+import { createTurnTimelinePlugin } from "./plugins/turn-timeline.mjs";
 
 let initialized = false;
 
@@ -67,6 +68,7 @@ export async function bootstrap(env) {
   plugins.register(createQueuedInChatPlugin());
   plugins.register(createModelPickerPlugin());
   plugins.register(createModelsCatalogPlugin());
+  plugins.register(createTurnTimelinePlugin());
   await plugins.initAll();
 
   // Core mod IPC endpoints

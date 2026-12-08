@@ -4493,3 +4493,125 @@ html:has([data-component="terminal-resize"][data-sizing]) * {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ==================== Turn Timeline Separation ==================== */
+[data-component="session-turn"] .mtm-turn-status-row[data-mtm-status-row] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  margin-top: 12px;
+  margin-bottom: 4px;
+  color: var(--text-weak);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+[data-component="session-turn"] .mtm-turn-timeline {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+[data-component="session-turn"] .mtm-turn-status-row[data-mtm-status-row] + .mtm-turn-timeline {
+  margin-top: 4px;
+}
+
+[data-component="session-turn"] .mtm-turn-segment {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
+[data-component="session-turn"] .mtm-turn-activity-segment {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
+[data-component="session-turn"] .mtm-turn-activity-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+[data-component="session-turn"] .mtm-turn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px 0 7px;
+  border: 1px solid var(--border-weak-base, rgba(128, 128, 128, 0.2));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-weak);
+  font-family: var(--font-family-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 18px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+[data-component="session-turn"] .mtm-turn-pill:hover {
+  background: var(--surface-raised-base-hover, rgba(128, 128, 128, 0.08));
+  color: var(--text-base);
+}
+
+[data-component="session-turn"] .mtm-turn-pill[data-expanded] {
+  background: var(--surface-raised-base, rgba(128, 128, 128, 0.1));
+  border-color: var(--border-base, rgba(128, 128, 128, 0.3));
+  color: var(--text-base);
+}
+
+[data-component="session-turn"] .mtm-turn-pill[data-active] {
+  border-color: var(--border-interactive-base, var(--blue, #3b82f6));
+  color: var(--text-base);
+}
+
+[data-component="session-turn"] .mtm-turn-pill:focus-visible {
+  outline: 2px solid var(--border-interactive-base, var(--blue, #3b82f6));
+  outline-offset: 1px;
+}
+
+[data-component="session-turn"] .mtm-turn-pill-label {
+  white-space: nowrap;
+}
+
+[data-component="session-turn"] .mtm-turn-pill-chevron {
+  opacity: 0.7;
+  transition: transform 140ms ease;
+}
+
+[data-component="session-turn"] .mtm-turn-pill[data-expanded] .mtm-turn-pill-chevron {
+  transform: rotate(90deg);
+  opacity: 1;
+}
+
+[data-component="session-turn"] .mtm-turn-panel {
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-weak-base, rgba(128, 128, 128, 0.22));
+}
+
+[data-component="session-turn"] .mtm-turn-panel-reasoning [data-component="reasoning-part"] {
+  margin-bottom: 8px;
+}
+
+[data-component="session-turn"] .mtm-turn-panel-reasoning [data-component="reasoning-part"]:last-child {
+  margin-bottom: 0;
+}
+
+[data-component="session-turn"] .mtm-turn-timeline [data-slot="session-turn-assistant-content"].mtm-turn-content-segment {
+  margin-top: 0;
+}
