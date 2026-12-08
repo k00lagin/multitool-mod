@@ -1789,7 +1789,8 @@ export function initSidebarInbox() {
         continue;
       }
 
-      const filter = project?.worktree ?? "__none__";
+      const worktree = project?.worktree;
+      const filter = worktree ?? "__none__";
       const name = project?.name ?? noProjLabel;
       const key = `${filter}|${name}|${project?.icon?.url || ""}`;
       let wrap = existing;
@@ -1807,17 +1808,30 @@ export function initSidebarInbox() {
         const badgeBtn = document.createElement("button");
         badgeBtn.type = "button";
         badgeBtn.className = "mtm-header-project-badge";
-        badgeBtn.title = project?.worktree ?? noProjLabel;
+        badgeBtn.title = worktree ?? noProjLabel;
         badgeBtn.appendChild(createProjectIconEl(project, 15));
         const nameSpan = document.createElement("span");
         nameSpan.className = "mtm-header-project-name";
         nameSpan.textContent = name;
         badgeBtn.appendChild(nameSpan);
-        badgeBtn.addEventListener("click", (ev) => {
+        const onBadgeClick = (ev) => {
+          const isAuxClick = ev.type === "auxclick";
+          if (isAuxClick && ev.button !== 1) return;
           ev.preventDefault();
           ev.stopPropagation();
+          if (worktree && (isAuxClick || (ev.button === 0 && ev.ctrlKey))) {
+            getInboxBridge()?.openNewChatInProject?.(worktree);
+            return;
+          }
           setSelectedFilter(selectedFilter === filter ? null : filter);
-        });
+        };
+        badgeBtn.addEventListener("click", onBadgeClick);
+        if (worktree) {
+          badgeBtn.addEventListener("mousedown", (ev) => {
+            if (ev.button === 1) ev.preventDefault();
+          });
+          badgeBtn.addEventListener("auxclick", onBadgeClick);
+        }
 
         const sep = document.createElement("span");
         sep.className = "mtm-header-project-sep";
