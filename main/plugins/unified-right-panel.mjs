@@ -988,6 +988,15 @@ function __MtmUnifiedPanelBody(props) {
     }
   });
 
+  // Close the panel when its last tab disappears, while allowing it to open empty.
+  createEffect(
+    on$1([key, () => order().length], ([panelKey, count], previous) => {
+      if (count === 0 && previous?.[0] === panelKey && previous?.[1] > 0 && props.open()) {
+        props.onClosePanel?.();
+      }
+    })
+  );
+
   // Handle external open requests (filesPanel.open(), browserPanel.open(), meetingsPanel.open())
   createEffect(() => {
     const k = key();
