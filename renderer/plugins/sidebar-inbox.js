@@ -1819,19 +1819,22 @@ export function initSidebarInbox() {
           if (isAuxClick && ev.button !== 1) return;
           ev.preventDefault();
           ev.stopPropagation();
-          if (worktree && (isAuxClick || (ev.button === 0 && ev.ctrlKey))) {
-            getInboxBridge()?.openNewChatInProject?.(worktree);
+          if (isAuxClick || (ev.button === 0 && ev.ctrlKey)) {
+            const inbox = getInboxBridge();
+            if (worktree) {
+              inbox?.openNewChatInProject?.(worktree);
+            } else {
+              inbox?.openNewChatNoProject?.();
+            }
             return;
           }
           setSelectedFilter(selectedFilter === filter ? null : filter);
         };
         badgeBtn.addEventListener("click", onBadgeClick);
-        if (worktree) {
-          badgeBtn.addEventListener("mousedown", (ev) => {
-            if (ev.button === 1) ev.preventDefault();
-          });
-          badgeBtn.addEventListener("auxclick", onBadgeClick);
-        }
+        badgeBtn.addEventListener("mousedown", (ev) => {
+          if (ev.button === 1) ev.preventDefault();
+        });
+        badgeBtn.addEventListener("auxclick", onBadgeClick);
 
         const sep = document.createElement("span");
         sep.className = "mtm-header-project-sep";
