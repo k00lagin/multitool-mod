@@ -14,8 +14,32 @@ function separatorForPath(p) {
   return isWindowsPathStyle(p) ? "\\" : "/";
 }
 
-function expandHomeDir(raw) {
+function stripSurroundingQuotes(raw) {
   const trimmed = String(raw || "").trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function resolveCanonicalPath(p) {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      const resolved = path.resolve(p);
+      return /^[a-z]:/.test(resolved) ? `${resolved[0].toUpperCase()}${resolved.slice(1)}` : resolved;
+    }
+  }
+}
+
+function expandHomeDir(raw) {
+  const trimmed = stripSurroundingQuotes(raw);
   if (trimmed === "~") return os.homedir() + separatorForPath(os.homedir());
   if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
     return path.join(os.homedir(), trimmed.slice(2)) + (/[\\/]$/.test(trimmed) ? separatorForPath(os.homedir()) : "");
@@ -86,7 +110,7 @@ export function browseDirectoryPath(rawInput) {
     const st = fs.statSync(normalized);
     if (st.isDirectory()) {
       exactIsDir = true;
-      resolvedPath = path.resolve(normalized);
+      resolvedPath = resolveCanonicalPath(normalized);
     }
   } catch {
   }
@@ -96,6 +120,8 @@ export function browseDirectoryPath(rawInput) {
     listDirExists = fs.statSync(listDir).isDirectory();
   } catch {
   }
+
+  const listDirResolved = listDirExists ? resolveCanonicalPath(listDir) : listDir;
 
   const entries = [];
   if (listDirExists) {
@@ -124,7 +150,7 @@ export function browseDirectoryPath(rawInput) {
       subMatches.sort(cmp);
 
       for (const name of [...prefixMatches, ...subMatches].slice(0, MAX_BROWSE_ENTRIES)) {
-        const fullPath = path.join(listDir, name);
+        const fullPath = path.join(listDirResolved, name);
         let isGitRepo = false;
         try {
           isGitRepo = fs.existsSync(path.join(fullPath, ".git"));
@@ -136,7 +162,6 @@ export function browseDirectoryPath(rawInput) {
     }
   }
 
-  const listDirResolved = listDirExists ? path.resolve(listDir) : listDir;
   const parent = computeParentPath(listDir);
 
   return {
@@ -602,6 +627,25 @@ export function transformSidebarInboxChunk(code) {
     notes.push("chat.new shortcuts & palette hook");
   }
 
+  // 3b) Make stock `listedInSidebar` case-insensitive on Windows so newly opened projects
+  // with different drive/folder casing are never misclassified into `layout.homeChats` ("No project").
+  const listedInSidebarRe =
+    /function\s+listedInSidebar\((chat\w*),\s*(homeChats\w*),\s*(projects\w*)\)\s*\{\s*if\s*\(\2\.some\(\((\w+)\)\s*=>\s*\4\.sessionID\s*===\s*\1\.sessionID\)\)\s*return\s*true;\s*const\s+(\w+)\s*=\s*pathKey\(\1\.directory\);\s*return\s+\3\.some\(\s*\((\w+)\)\s*=>\s*pathKey\(\6\.worktree\)\s*===\s*\5\s*\|\|\s*!!\6\.sandboxes\?\.some\(\((\w+)\)\s*=>\s*pathKey\(\7\)\s*===\s*\5\)\s*\);\s*\}/;
+  if (listedInSidebarRe.test(patched)) {
+    patched = patched.replace(
+      listedInSidebarRe,
+      (_m, chatVar, homeChatsVar, projectsVar, itemVar, keyVar, projVar, sbVar) =>
+        `function listedInSidebar(${chatVar}, ${homeChatsVar}, ${projectsVar}) {\n` +
+        `  if (${homeChatsVar}.some((${itemVar}) => ${itemVar}.sessionID === ${chatVar}.sessionID)) return true;\n` +
+        `  const ${keyVar} = foldedPathKey(${chatVar}.directory);\n` +
+        `  return ${projectsVar}.some(\n` +
+        `    (${projVar}) => foldedPathKey(${projVar}.worktree) === ${keyVar} || !!${projVar}.sandboxes?.some((${sbVar}) => foldedPathKey(${sbVar}) === ${keyVar})\n` +
+        `  );\n` +
+        `}`
+    );
+    notes.push("listedInSidebar foldedPathKey");
+  }
+
   // 4) Layout: build reactive unified inbox list + project resolver + draft scanner + bridge API
   const sidebarContentAnchorRe = /const\s+sidebarContent\s*=\s*\(mobile\)\s*=>\s*createComponent\(SidebarContent,\s*\{/;
   if (!sidebarContentAnchorRe.test(patched)) {
@@ -643,25 +687,39 @@ export function transformSidebarInboxChunk(code) {
     `  });\n` +
     `  const __mtmResolveProject = (directory, sessionID) => {\n` +
     `    const list = projects();\n` +
-    `    if (!list.length) return null;\n` +
-    `    if (sessionID) {\n` +
+    `    if (sessionID && list.length) {\n` +
     `      const mapped = homeChatProjects().get(sessionID);\n` +
     `      if (mapped) {\n` +
-    `        const hit = list.find((p) => pathKey(p.worktree) === pathKey(mapped));\n` +
+    `        const mappedKey = foldedPathKey(mapped);\n` +
+    `        const hit = list.find((p) => foldedPathKey(p.worktree) === mappedKey);\n` +
     `        if (hit) return hit;\n` +
     `      }\n` +
     `    }\n` +
     `    if (!directory) return null;\n` +
-    `    const dirKey = pathKey(directory);\n` +
+    `    const dirKey = foldedPathKey(directory);\n` +
     `    for (const p of list) {\n` +
-    `      if (pathKey(p.worktree) === dirKey) return p;\n` +
-    `      if (Array.isArray(p.sandboxes) && p.sandboxes.some((sb) => pathKey(sb) === dirKey)) return p;\n` +
+    `      if (foldedPathKey(p.worktree) === dirKey) return p;\n` +
+    `      if (Array.isArray(p.sandboxes) && p.sandboxes.some((sb) => foldedPathKey(sb) === dirKey)) return p;\n` +
+    `    }\n` +
+    `    const childStore = globalSync.readChild(directory)?.[0];\n` +
+    `    const childProjId = childStore?.project;\n` +
+    `    if (childProjId && childProjId !== "global") {\n` +
+    `      const meta = globalSync.data.project.find((item) => item.id === childProjId);\n` +
+    `      if (meta?.worktree) {\n` +
+    `        const metaKey = foldedPathKey(meta.worktree);\n` +
+    `        const hit = list.find((p) => foldedPathKey(p.worktree) === metaKey);\n` +
+    `        if (hit) return hit;\n` +
+    `      }\n` +
     `    }\n` +
     `    const parent = chatFolderParent(directory);\n` +
     `    if (parent) {\n` +
     `      const parentKey = foldedPathKey(parent);\n` +
     `      const hit = list.find((p) => foldedPathKey(p.worktree) === parentKey);\n` +
     `      if (hit) return hit;\n` +
+    `    }\n` +
+    `    if (!levelKeptByApp(directory)) {\n` +
+    `      const pending = server.projects.list().find((p) => p?.worktree && foldedPathKey(p.worktree) === dirKey);\n` +
+    `      if (pending) return pending;\n` +
     `    }\n` +
     `    return null;\n` +
     `  };\n` +
@@ -670,7 +728,7 @@ export function transformSidebarInboxChunk(code) {
     `    if (!filter) return true;\n` +
     `    const proj = __mtmResolveProject(session.directory, session.id);\n` +
     `    if (filter === "__none__") return !proj;\n` +
-    `    return Boolean(proj && pathKey(proj.worktree) === pathKey(filter));\n` +
+    `    return Boolean(proj && foldedPathKey(proj.worktree) === foldedPathKey(filter));\n` +
     `  };\n` +
     `  const __mtmInboxSessions = createMemo(() => {\n` +
     `    if (!__mtmInboxEnabled()) return homeChatSessions();\n` +
@@ -755,10 +813,11 @@ export function transformSidebarInboxChunk(code) {
     `      },\n` +
     `      editProject: (directory) => {\n` +
     `        if (!directory) return false;\n` +
+    `        const dirKey = foldedPathKey(directory);\n` +
     `        const target =\n` +
     `          __mtmResolveProject(directory, null) ||\n` +
-    `          projects().find((p) => pathKey(p.worktree) === pathKey(directory)) ||\n` +
-    `          layout.projects.list().find((p) => pathKey(p.worktree) === pathKey(directory));\n` +
+    `          projects().find((p) => foldedPathKey(p.worktree) === dirKey) ||\n` +
+    `          layout.projects.list().find((p) => foldedPathKey(p.worktree) === dirKey);\n` +
     `        if (!target) return false;\n` +
     `        trackAction("project.edit.open", "sidebar");\n` +
     `        showEditProjectDialog(target);\n` +
@@ -780,9 +839,23 @@ export function transformSidebarInboxChunk(code) {
     `          __mtmFocusComposerSoon();\n` +
     `          return;\n` +
     `        }\n` +
-    `        void openProject(directory, false);\n` +
-    `        server.projects.touch(directory);\n` +
-    `        navigateWithSidebarReset(\`/\${base64Encode(directory)}/session\${q}\`);\n` +
+    `        const dirKey = foldedPathKey(directory);\n` +
+    `        const existing =\n` +
+    `          layout.projects.list().find((p) => foldedPathKey(p.worktree) === dirKey) ||\n` +
+    `          server.projects.list().find((p) => p?.worktree && foldedPathKey(p.worktree) === dirKey);\n` +
+    `        const target = existing?.worktree || projectRoot(directory) || directory;\n` +
+    `        const targetKey = foldedPathKey(target);\n` +
+    `        if (!levelKeptByApp(target)) {\n` +
+    `          for (const chat of layout.homeChats.list()) {\n` +
+    `            if (chat?.sessionID && chat.directory && foldedPathKey(chat.directory) === targetKey) {\n` +
+    `              layout.homeChats.remove(chat.sessionID);\n` +
+    `            }\n` +
+    `          }\n` +
+    `        }\n` +
+    `        void openProject(target, false);\n` +
+    `        globalSync.child(target, { bootstrap: true });\n` +
+    `        server.projects.touch(target);\n` +
+    `        navigateWithSidebarReset(\`/\${base64Encode(target)}/session\${q}\`);\n` +
     `        __mtmFocusComposerSoon();\n` +
     `      },\n` +
     `      openNewChatNoProject: () => {\n` +
@@ -800,7 +873,8 @@ export function transformSidebarInboxChunk(code) {
     `        }\n` +
     `        const filter = __mtmInboxFilter();\n` +
     `        if (filter && filter !== "__none__") {\n` +
-    `          const hit = projects().find((p) => pathKey(p.worktree) === pathKey(filter));\n` +
+    `          const filterKey = foldedPathKey(filter);\n` +
+    `          const hit = projects().find((p) => foldedPathKey(p.worktree) === filterKey);\n` +
     `          if (hit) {\n` +
     `            server.projects.touch(hit.worktree);\n` +
     `            navigateWithSidebarReset(\`/\${base64Encode(hit.worktree)}/session\${q}\`);\n` +

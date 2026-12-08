@@ -653,3 +653,352 @@ test("Sidebar Inbox shows Ctrl+1..9,0 hints on visible cards, navigates on press
     globalThis.requestAnimationFrame = prevGlobals.requestAnimationFrame;
   }
 });
+
+test("New Chat Palette path mode: Enter only opens folders, Ctrl+Enter adds current path as project and opens chat", async () => {
+  const prevGlobals = {
+    document: globalThis.document,
+    window: globalThis.window,
+    sessionStorage: globalThis.sessionStorage,
+    MutationObserver: globalThis.MutationObserver,
+    requestAnimationFrame: globalThis.requestAnimationFrame
+  };
+
+  try {
+    const docEl = new FakeEl("html");
+    docEl.lang = "ru";
+    const body = new FakeEl("body");
+    docEl.appendChild(body);
+
+    const winListeners = { capture: new Map(), bubble: new Map() };
+    const docListeners = { capture: new Map(), bubble: new Map() };
+    const addL = (bucket, type, fn, capture = false) => {
+      const map = capture ? bucket.capture : bucket.bubble;
+      if (!map.has(type)) map.set(type, new Set());
+      map.get(type).add(fn);
+    };
+    const remL = (bucket, type, fn, capture = false) => {
+      const map = capture ? bucket.capture : bucket.bubble;
+      map.get(type)?.delete(fn);
+    };
+
+    const emitDocKey = (type, init) => {
+      const ev = createKeyEvent(init);
+      for (const fn of [...(winListeners.capture.get(type) ?? [])]) fn(ev);
+      if (!ev.propagationStopped) {
+        for (const fn of [...(docListeners.capture.get(type) ?? [])]) fn(ev);
+      }
+      if (!ev.propagationStopped) {
+        for (const fn of [...(docListeners.bubble.get(type) ?? [])]) fn(ev);
+      }
+      return ev;
+    };
+
+    const emitEl = (el, type, init = {}) => {
+      const ev = createKeyEvent({ target: el, ...init });
+      for (const fn of [...(el.listeners.get(type) ?? [])]) fn(ev);
+      return ev;
+    };
+
+    const flushMicrotasks = async (n = 6) => {
+      for (let i = 0; i < n; i++) await Promise.resolve();
+    };
+
+    const listings = new Map([
+      [
+        "C:\\work\\",
+        {
+          ok: true,
+          exactIsDir: true,
+          directory: "C:\\work\\",
+          listDirResolved: "C:\\work",
+          resolvedPath: "C:\\work",
+          parent: "C:\\",
+          entries: [
+            { name: "alpha", path: "C:\\work\\alpha", isGitRepo: true },
+            { name: "beta", path: "C:\\work\\beta", isGitRepo: false }
+          ]
+        }
+      ],
+      [
+        "C:\\work\\alpha\\",
+        {
+          ok: true,
+          exactIsDir: true,
+          directory: "C:\\work\\alpha\\",
+          listDirResolved: "C:\\work\\alpha",
+          resolvedPath: "C:\\work\\alpha",
+          parent: "C:\\work\\",
+          entries: [{ name: "sub", path: "C:\\work\\alpha\\sub", isGitRepo: false }]
+        }
+      ],
+      [
+        "C:\\work\\beta",
+        {
+          ok: true,
+          exactIsDir: true,
+          directory: "C:\\work\\",
+          listDirResolved: "C:\\work",
+          resolvedPath: "C:\\work\\beta",
+          parent: "C:\\",
+          entries: [{ name: "beta", path: "C:\\work\\beta", isGitRepo: false }]
+        }
+      ],
+      [
+        "C:\\work\\beta\\",
+        {
+          ok: true,
+          exactIsDir: true,
+          directory: "C:\\work\\beta\\",
+          listDirResolved: "C:\\work\\beta",
+          resolvedPath: "C:\\work\\beta",
+          parent: "C:\\work\\",
+          entries: []
+        }
+      ],
+      [
+        "Z:\\",
+        {
+          ok: true,
+          exactIsDir: true,
+          directory: "Z:\\",
+          listDirResolved: "Z:\\",
+          resolvedPath: "Z:\\",
+          parent: null,
+          entries: []
+        }
+      ],
+      [
+        "C:\\work\\missing",
+        {
+          ok: true,
+          exactIsDir: false,
+          directory: "C:\\work\\",
+          listDirResolved: "C:\\work",
+          resolvedPath: "C:\\work\\missing",
+          parent: "C:\\",
+          entries: []
+        }
+      ],
+      [
+        "~",
+        {
+          ok: true,
+          exactIsDir: true,
+          directory: "C:\\Users\\dev\\",
+          listDirResolved: "C:\\Users\\dev",
+          resolvedPath: "C:\\Users\\dev",
+          parent: "C:\\Users\\",
+          entries: [{ name: "Desktop", path: "C:\\Users\\dev\\Desktop", isGitRepo: false }]
+        }
+      ],
+      [
+        "~/Desktop/",
+        {
+          ok: true,
+          exactIsDir: true,
+          directory: "C:\\Users\\dev\\Desktop\\",
+          listDirResolved: "C:\\Users\\dev\\Desktop",
+          resolvedPath: "C:\\Users\\dev\\Desktop",
+          parent: "C:\\Users\\dev\\",
+          entries: []
+        }
+      ],
+      [
+        "C:",
+        {
+          ok: true,
+          exactIsDir: true,
+          directory: "C:\\",
+          listDirResolved: "C:\\",
+          resolvedPath: "C:\\",
+          parent: null,
+          entries: [{ name: "Users", path: "C:\\Users", isGitRepo: false }]
+        }
+      ],
+      [
+        "C:\\Users\\",
+        {
+          ok: true,
+          exactIsDir: true,
+          directory: "C:\\Users\\",
+          listDirResolved: "C:\\Users",
+          resolvedPath: "C:\\Users",
+          parent: "C:\\",
+          entries: []
+        }
+      ]
+    ]);
+
+    let deferredResolve = null;
+    const openedProjects = [];
+
+    globalThis.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+    globalThis.MutationObserver = class {
+      observe() {}
+      disconnect() {}
+    };
+    globalThis.requestAnimationFrame = (cb) => cb();
+
+    globalThis.document = {
+      documentElement: docEl,
+      body,
+      hidden: false,
+      activeElement: body,
+      createElement: (tag) => new FakeEl(tag),
+      querySelector: (sel) => docEl.querySelector(sel),
+      querySelectorAll: (sel) => docEl.querySelectorAll(sel),
+      addEventListener: (type, fn, capture) => addL(docListeners, type, fn, Boolean(capture)),
+      removeEventListener: (type, fn, capture) => remL(docListeners, type, fn, Boolean(capture))
+    };
+
+    globalThis.window = {
+      innerWidth: 1280,
+      innerHeight: 800,
+      addEventListener: (type, fn, capture) => addL(winListeners, type, fn, Boolean(capture)),
+      removeEventListener: (type, fn, capture) => remL(winListeners, type, fn, Boolean(capture)),
+      dispatchEvent() {},
+      __multitoolModInbox: {
+        getProjects: () => [],
+        getCurrentProjectWorktree: () => null,
+        openNewChatInProject: (dir) => openedProjects.push(dir),
+        openNewChatNoProject: () => {},
+        openNewChatInCurrentProject: () => {}
+      },
+      multitoolMod: {
+        getConfig: async () => ({ behavior: { sidebarInbox: true } }),
+        onConfigChanged: () => () => {},
+        browsePath: async (raw) => {
+          if (raw === "D:\\async-proj") {
+            return new Promise((resolve) => {
+              deferredResolve = resolve;
+            });
+          }
+          return listings.get(raw) || { ok: false, exactIsDir: false, entries: [] };
+        }
+      }
+    };
+
+    const openPalette = () => {
+      emitDocKey("keydown", { code: "KeyN", key: "n", ctrlKey: true });
+      const backdrop = body.querySelector('[data-mtm-new-chat-palette="true"]');
+      assert.ok(backdrop, "palette should open");
+      const input = backdrop.querySelector(".mtm-cmd-input");
+      const addBtn = backdrop.querySelector(".mtm-cmd-add-btn");
+      const footer = backdrop.querySelector(".mtm-cmd-footer");
+      return { backdrop, input, addBtn, footer };
+    };
+
+    const setPath = async (input, value) => {
+      input.value = value;
+      input.selectionStart = value.length;
+      input.selectionEnd = value.length;
+      emitEl(input, "input");
+      await flushMicrotasks();
+    };
+
+    const dispose = initSidebarInbox();
+    try {
+      // 1. Enter immediately opens highlighted subfolder without needing arrow keys first
+      let { input, addBtn, footer } = openPalette();
+      await setPath(input, "C:\\work\\");
+      assert.equal(addBtn.hidden, false);
+      assert.match(addBtn.innerHTML, /Ctrl\+Enter/);
+      assert.match(footer.querySelector(".mtm-cmd-hints").innerHTML, /Enter.*Открыть папку/);
+
+      // IME Enter is ignored
+      emitEl(input, "keydown", { key: "Enter", isComposing: true });
+      assert.equal(input.value, "C:\\work\\");
+      assert.equal(openedProjects.length, 0);
+
+      // Plain Enter opens highlighted "alpha" folder, does NOT add project
+      emitEl(input, "keydown", { key: "Enter" });
+      await flushMicrotasks();
+      assert.equal(input.value, "C:\\work\\alpha\\");
+      assert.equal(openedProjects.length, 0);
+      assert.ok(body.querySelector('[data-mtm-new-chat-palette="true"]'), "palette stays open");
+
+      // 2. Highlighting ".." and pressing Ctrl+Enter still adds current path ("C:\work\alpha") as project and opens chat
+      emitEl(input, "keydown", { key: "ArrowUp" });
+      emitEl(input, "keydown", { key: "Enter", ctrlKey: true });
+      await flushMicrotasks();
+      assert.deepEqual(openedProjects, ["C:\\work\\alpha"]);
+      assert.equal(body.querySelector('[data-mtm-new-chat-palette="true"]'), null, "palette closes on Ctrl+Enter");
+
+      // 3. Exact directory without trailing slash: Enter opens folder instead of adding project; Ctrl+Enter adds project
+      ({ input } = openPalette());
+      await setPath(input, "C:\\work\\beta");
+      emitEl(input, "keydown", { key: "Enter" });
+      await flushMicrotasks();
+      assert.equal(input.value, "C:\\work\\beta\\");
+      assert.deepEqual(openedProjects, ["C:\\work\\alpha"]);
+
+      // Inside empty folder (only ".." listed): plain Enter goes up to parent
+      emitEl(input, "keydown", { key: "Enter" });
+      await flushMicrotasks();
+      assert.equal(input.value, "C:\\work\\");
+
+      // Ctrl+Enter while subfolder "alpha" is highlighted adds current path "C:\work"
+      emitEl(input, "keydown", { key: "Enter", ctrlKey: true });
+      await flushMicrotasks();
+      assert.deepEqual(openedProjects, ["C:\\work\\alpha", "C:\\work"]);
+
+      // 4. Empty root drive (no entries, no ".."): Enter does nothing, Ctrl+Enter adds root
+      ({ input } = openPalette());
+      await setPath(input, "Z:\\");
+      emitEl(input, "keydown", { key: "Enter" });
+      await flushMicrotasks();
+      assert.equal(openedProjects.length, 2, "plain Enter must not add empty root");
+      assert.ok(body.querySelector('[data-mtm-new-chat-palette="true"]'));
+
+      emitEl(input, "keydown", { key: "Enter", ctrlKey: true });
+      await flushMicrotasks();
+      assert.deepEqual(openedProjects, ["C:\\work\\alpha", "C:\\work", "Z:\\"]);
+
+      // 5. Non-existent path: Ctrl+Enter does not add invalid directory
+      ({ input, addBtn } = openPalette());
+      await setPath(input, "C:\\work\\missing");
+      assert.equal(addBtn.hidden, true);
+      emitEl(input, "keydown", { key: "Enter", ctrlKey: true });
+      await flushMicrotasks();
+      assert.equal(openedProjects.length, 3);
+      assert.ok(body.querySelector('[data-mtm-new-chat-palette="true"]'));
+
+      // 6. Stepping into subfolder from "~" and "C:" preserves separator
+      await setPath(input, "~");
+      emitEl(input, "keydown", { key: "Enter" });
+      await flushMicrotasks();
+      assert.equal(input.value, "~/Desktop/");
+
+      await setPath(input, "C:");
+      emitEl(input, "keydown", { key: "Enter" });
+      await flushMicrotasks();
+      assert.equal(input.value, "C:\\Users\\");
+
+      // 7. Instant Ctrl+Enter while browsePath is still pending awaits resolution and opens project
+      input.value = "D:\\async-proj";
+      emitEl(input, "input");
+      emitEl(input, "keydown", { key: "Enter", ctrlKey: true });
+      assert.equal(openedProjects.length, 3);
+      deferredResolve({
+        ok: true,
+        exactIsDir: true,
+        directory: "D:\\",
+        listDirResolved: "D:\\",
+        resolvedPath: "D:\\async-proj",
+        parent: "D:\\",
+        entries: []
+      });
+      await flushMicrotasks();
+      assert.deepEqual(openedProjects, ["C:\\work\\alpha", "C:\\work", "Z:\\", "D:\\async-proj"]);
+      assert.equal(body.querySelector('[data-mtm-new-chat-palette="true"]'), null);
+    } finally {
+      dispose?.();
+    }
+  } finally {
+    globalThis.document = prevGlobals.document;
+    globalThis.window = prevGlobals.window;
+    globalThis.sessionStorage = prevGlobals.sessionStorage;
+    globalThis.MutationObserver = prevGlobals.MutationObserver;
+    globalThis.requestAnimationFrame = prevGlobals.requestAnimationFrame;
+  }
+});

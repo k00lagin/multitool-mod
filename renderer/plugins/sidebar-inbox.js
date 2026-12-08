@@ -72,8 +72,16 @@ function normalizePathCompare(p) {
   return String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
-function looksLikeFilesystemPath(raw) {
+function stripSurroundingPathQuotes(raw) {
   const s = String(raw || "").trim();
+  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function looksLikeFilesystemPath(raw) {
+  const s = stripSurroundingPathQuotes(raw);
   if (!s) return false;
   return /^(?:[a-zA-Z]:[\\/]?|\/|~(?:[\\/]|$)|\\\\)/.test(s);
 }
@@ -87,14 +95,18 @@ function hasTrailingPathSep(p) {
 }
 
 function directoryPartOf(p) {
-  if (hasTrailingPathSep(p)) return p;
-  const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
-  return idx < 0 ? p : p.slice(0, idx + 1);
+  const trimmed = stripSurroundingPathQuotes(p);
+  if (hasTrailingPathSep(trimmed)) return trimmed;
+  if (/^[a-zA-Z]:$/.test(trimmed)) return `${trimmed}\\`;
+  if (trimmed === "~") return `~${pathSeparatorFor(trimmed)}`;
+  const idx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return idx < 0 ? trimmed : trimmed.slice(0, idx + 1);
 }
 
 function childPathOf(baseInput, folderName) {
-  const sep = pathSeparatorFor(baseInput);
-  return `${directoryPartOf(baseInput)}${folderName}${sep}`;
+  const trimmed = stripSurroundingPathQuotes(baseInput);
+  const sep = pathSeparatorFor(trimmed);
+  return `${directoryPartOf(trimmed)}${folderName}${sep}`;
 }
 
 function loadSavedFilter() {
@@ -1136,7 +1148,14 @@ export function initSidebarInbox() {
     addPathBtn.type = "button";
     addPathBtn.className = "mtm-cmd-add-btn";
     addPathBtn.hidden = true;
-    addPathBtn.innerHTML = `<span>${t("Добавить", "Add")}</span><kbd>Enter</kbd>`;
+    const addPathShortcutLabel = `${MOD_LABEL}Enter`;
+    const addPathTooltip = t(
+      `Добавить текущий путь как проект и открыть чат (${addPathShortcutLabel})`,
+      `Add current path as project and open chat (${addPathShortcutLabel})`
+    );
+    addPathBtn.title = addPathTooltip;
+    addPathBtn.setAttribute("aria-label", addPathTooltip);
+    addPathBtn.innerHTML = `<span>${t("Добавить", "Add")}</span><kbd>${addPathShortcutLabel}</kbd>`;
 
     header.appendChild(backBtn);
     header.appendChild(input);
@@ -1164,10 +1183,13 @@ export function initSidebarInbox() {
 
     let mode = "projects"; // "projects" | "path"
     let activeIdx = 0;
-    let currentActions = []; // { el, shortcutNum?, run(), stepIn?() }
+    let currentActions = []; // { el, shortcutNum?, run?(), stepIn?() }
     let pathListing = null;
+    let pathListingInput = null;
+    let pathPendingInput = null;
+    let pathPendingPromise = null;
+    let pathSubmitting = false;
     let pathReqSeq = 0;
-    let userArrowedInPath = false;
 
     function openInProjectAndClose(worktree) {
       closeNewChatPalette();
@@ -1198,6 +1220,7 @@ export function initSidebarInbox() {
       if (mode === "path") {
         hints.innerHTML = `
           <span class="mtm-cmd-hint"><kbd>↑</kbd><kbd>↓</kbd> ${t("Навигация", "Navigate")}</span>
+          <span class="mtm-cmd-hint"><kbd>Enter</kbd> ${t("Открыть папку", "Open folder")}</span>
           <span class="mtm-cmd-hint"><kbd>Backspace</kbd> ${t("Назад", "Back")}</span>
           <span class="mtm-cmd-hint"><kbd>Esc</kbd> ${t("Закрыть", "Close")}</span>
         `;
@@ -1371,14 +1394,14 @@ export function initSidebarInbox() {
       renderFooter();
     }
 
-    function renderPathListing(listing) {
+    function renderPathListing(listing, sourceInput = input.value) {
       pathListing = listing;
+      pathListingInput = sourceInput;
       mode = "path";
       sectionTitle.textContent = t("Папки", "Folders");
-      addPathBtn.hidden = !listing?.exactIsDir;
+      addPathBtn.hidden = !(listing?.exactIsDir && listing.resolvedPath);
       listEl.replaceChildren();
       currentActions = [];
-      userArrowedInPath = false;
 
       if (listing?.parent) {
         const upEl = document.createElement("button");
@@ -1402,7 +1425,7 @@ export function initSidebarInbox() {
           goUp();
         });
         listEl.appendChild(upEl);
-        currentActions.push({ el: upEl, isParent: true, run: goUp, stepIn: goUp });
+        currentActions.push({ el: upEl, isParent: true, stepIn: goUp });
       }
 
       const entries = listing?.entries || [];
@@ -1458,7 +1481,6 @@ export function initSidebarInbox() {
         currentActions.push({
           el,
           entry,
-          run: () => openInProjectAndClose(entry.path),
           stepIn
         });
       }
@@ -1484,19 +1506,51 @@ export function initSidebarInbox() {
       if (!looksLikeFilesystemPath(val)) {
         pathReqSeq += 1;
         pathListing = null;
+        pathListingInput = null;
+        pathPendingInput = null;
+        pathPendingPromise = null;
         renderProjectsMode();
         return;
       }
 
       mode = "path";
       const seq = ++pathReqSeq;
-      try {
-        const res = await api?.browsePath?.(val);
-        if (seq !== pathReqSeq || !paletteEl) return;
-        renderPathListing(res || { ok: false, entries: [] });
-      } catch {
-        if (seq !== pathReqSeq || !paletteEl) return;
-        renderPathListing({ ok: false, entries: [] });
+      pathPendingInput = val;
+      const req = Promise.resolve(api?.browsePath?.(val)).catch(() => null);
+      pathPendingPromise = req;
+      const res = await req;
+      if (pathPendingPromise === req) {
+        pathPendingPromise = null;
+        pathPendingInput = null;
+      }
+      if (seq !== pathReqSeq || !paletteEl) return;
+      renderPathListing(res || { ok: false, entries: [] }, val);
+    }
+
+    async function submitCurrentPathAsProject() {
+      if (pathSubmitting || !paletteEl) return;
+      const rawVal = input.value;
+      if (!looksLikeFilesystemPath(rawVal)) return;
+
+      let listing = pathListingInput === rawVal ? pathListing : null;
+      if (!listing) {
+        pathSubmitting = true;
+        try {
+          listing =
+            pathPendingPromise && pathPendingInput === rawVal
+              ? await pathPendingPromise
+              : await Promise.resolve(api?.browsePath?.(rawVal)).catch(() => null);
+        } finally {
+          pathSubmitting = false;
+        }
+        if (!paletteEl || input.value !== rawVal) return;
+      }
+
+      if (listing?.exactIsDir && listing.resolvedPath) {
+        const targetPath = /^[a-z]:(?=[\\/]|$)/.test(listing.resolvedPath)
+          ? `${listing.resolvedPath[0].toUpperCase()}${listing.resolvedPath.slice(1)}`
+          : listing.resolvedPath;
+        openInProjectAndClose(targetPath);
       }
     }
 
@@ -1517,12 +1571,14 @@ export function initSidebarInbox() {
       }
     });
 
+    addPathBtn.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+    });
+
     addPathBtn.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      if (pathListing?.exactIsDir && pathListing.resolvedPath) {
-        openInProjectAndClose(pathListing.resolvedPath);
-      }
+      void submitCurrentPathAsProject();
     });
 
     input.addEventListener("input", () => {
@@ -1530,6 +1586,10 @@ export function initSidebarInbox() {
     });
 
     input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && (ev.isComposing || ev.keyCode === 229)) {
+        return;
+      }
+
       const mod = IS_MAC ? ev.metaKey : ev.ctrlKey;
 
       // Quick shortcuts while palette is open
@@ -1561,7 +1621,6 @@ export function initSidebarInbox() {
         ev.preventDefault();
         if (currentActions.length > 0) {
           activeIdx = (activeIdx + 1) % currentActions.length;
-          if (mode === "path") userArrowedInPath = true;
           updateHighlight();
         }
         return;
@@ -1570,7 +1629,6 @@ export function initSidebarInbox() {
         ev.preventDefault();
         if (currentActions.length > 0) {
           activeIdx = activeIdx <= 0 ? currentActions.length - 1 : activeIdx - 1;
-          if (mode === "path") userArrowedInPath = true;
           updateHighlight();
         }
         return;
@@ -1578,8 +1636,9 @@ export function initSidebarInbox() {
 
       if (mode === "path") {
         const sel = activeIdx >= 0 ? currentActions[activeIdx] : null;
+        const isListingFresh = pathListingInput === input.value;
         if (ev.key === "Tab" || (ev.key === "ArrowRight" && input.selectionStart === input.value.length && input.selectionEnd === input.value.length)) {
-          if (sel?.stepIn) {
+          if (isListingFresh && sel?.stepIn) {
             ev.preventDefault();
             sel.stepIn();
           }
@@ -1590,6 +1649,7 @@ export function initSidebarInbox() {
           input.selectionStart === input.value.length &&
           input.selectionEnd === input.value.length &&
           hasTrailingPathSep(input.value) &&
+          isListingFresh &&
           pathListing?.parent
         ) {
           ev.preventDefault();
@@ -1598,25 +1658,25 @@ export function initSidebarInbox() {
           return;
         }
         if (ev.key === "Enter") {
-          ev.preventDefault();
-          if (sel?.isParent) {
-            sel.stepIn();
+          if (mod && !ev.altKey && !ev.shiftKey) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            void submitCurrentPathAsProject();
             return;
           }
-          if (mod && pathListing?.exactIsDir) {
-            openInProjectAndClose(pathListing.resolvedPath);
-            return;
-          }
-          if (userArrowedInPath && sel?.stepIn) {
-            sel.stepIn();
-            return;
-          }
-          if (pathListing?.exactIsDir) {
-            openInProjectAndClose(pathListing.resolvedPath);
-            return;
-          }
-          if (sel?.stepIn) {
-            sel.stepIn();
+          if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (!isListingFresh) return;
+            if (sel?.stepIn) {
+              sel.stepIn();
+              return;
+            }
+            const trimmed = input.value.trim();
+            if (pathListing?.exactIsDir && trimmed && !hasTrailingPathSep(trimmed)) {
+              input.value = `${trimmed}${pathSeparatorFor(trimmed)}`;
+              void refreshInputMode();
+            }
           }
           return;
         }

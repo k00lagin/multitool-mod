@@ -29,7 +29,7 @@ const {
   transformIndexProjectIconChunk,
   transformSessionFilesRootIconChunk
 } = await import("../main/plugins/project-icons.mjs");
-const { transformSidebarInboxChunk } = await import("../main/plugins/sidebar-inbox.mjs");
+const { browseDirectoryPath, transformSidebarInboxChunk } = await import("../main/plugins/sidebar-inbox.mjs");
 const { transformSidebarMetaChunk } = await import("../main/plugins/sidebar-meta.mjs");
 const {
   createProjectIconEl,
@@ -218,9 +218,11 @@ test("all project-icon and sidebar-inbox chunk patches apply cleanly to stock ap
   assert.ok(idx, "index bundle found");
   const inboxRes = transformSidebarInboxChunk(idx.code);
   assert.equal(inboxRes.applied, true, inboxRes.note);
+  assert.match(inboxRes.note, /listedInSidebar foldedPathKey/);
   assert.match(inboxRes.code, /editProject:\s*\(directory\)/);
   assert.match(inboxRes.code, /session\.header\.open\.copyPath/);
   assert.match(inboxRes.code, /get copyPath\(\)/);
+  assert.match(inboxRes.code, /const dirKey = foldedPathKey\(directory\);/);
   const metaRes = transformSidebarMetaChunk(inboxRes.code);
   assert.equal(metaRes.applied, true, metaRes.note);
   const idxIconRes = transformIndexProjectIconChunk(metaRes.code);
@@ -247,6 +249,30 @@ test("all project-icon and sidebar-inbox chunk patches apply cleanly to stock ap
   const editDlgRes = transformDialogEditProjectChunk(editDlg.code);
   assert.equal(editDlgRes.applied, true, editDlgRes.note);
   checkValidEsmSyntax(editDlgRes.code, "dialog-edit-project-patched");
+});
+
+test("browseDirectoryPath returns canonical OS path casing and strips surrounding quotes", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mtm-browse-case-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const child = path.join(root, "MyMixedCaseProj");
+  fs.mkdirSync(child, { recursive: true });
+  const expected = fs.realpathSync.native(child);
+
+  const quotedRes = browseDirectoryPath(`"${child}"`);
+  assert.equal(quotedRes.exactIsDir, true);
+  assert.equal(quotedRes.resolvedPath, expected);
+
+  if (process.platform === "win32") {
+    const lowerRes = browseDirectoryPath(child.toLowerCase());
+    assert.equal(lowerRes.exactIsDir, true);
+    assert.equal(lowerRes.resolvedPath, expected);
+
+    const parentLowerRes = browseDirectoryPath(`${root.toLowerCase()}\\`);
+    assert.equal(parentLowerRes.exactIsDir, true);
+    assert.equal(parentLowerRes.entries.length, 1);
+    assert.equal(parentLowerRes.entries[0].path, expected);
+  }
 });
 
 class FakeElement {
